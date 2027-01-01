@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Street Studio",
+  "description": "Interactive 3D metropolitan street scene with weather control, day and night lighting, active traffic, pedestrians, a customizable main character beside their car, camera presets, and real-time video recording.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
