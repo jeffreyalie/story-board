@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Box,
   Camera,
   Car,
   ChevronDown,
@@ -29,6 +30,8 @@ import {
   CAR_COLORS,
   CameraPresetId,
   CharacterConfig,
+  GLB_EXPORT_OPTIONS,
+  GlbExportTarget,
   HAIR_COLORS,
   HAIR_OPTIONS,
   OUTFIT_OPTIONS,
@@ -58,6 +61,9 @@ interface ControlDockProps {
   recordingSeconds: number;
   lastClip: RecordedClipInfo | null;
   recordingError: string | null;
+  glbExporting: GlbExportTarget | null;
+  glbError: string | null;
+  lastGlbInfo: { filename: string; sizeBytes: number } | null;
   onToggleCollapse: () => void;
   onChangeConfig: (updater: (prev: SceneConfig) => SceneConfig) => void;
   onSelectPreset: (preset: CameraPresetId) => void;
@@ -72,6 +78,7 @@ interface ControlDockProps {
   onSnapshot: () => void;
   onDownloadClip: (clip: RecordedClipInfo) => void;
   onPreviewClip: (clip: RecordedClipInfo) => void;
+  onExportGlb: (target: GlbExportTarget) => void;
 }
 
 function SwatchRow({
@@ -121,6 +128,9 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   recordingSeconds,
   lastClip,
   recordingError,
+  glbExporting,
+  glbError,
+  lastGlbInfo,
   onToggleCollapse,
   onChangeConfig,
   onSelectPreset,
@@ -135,6 +145,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onSnapshot,
   onDownloadClip,
   onPreviewClip,
+  onExportGlb,
 }) => {
   const [tab, setTab] = useState<DockTab>('move');
 
@@ -877,6 +888,46 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   </div>
                 </div>
               )}
+              {/* Blender (.glb) 3D Export Row */}
+              <div className="flex flex-col gap-1.5 pt-2 border-t border-white/10">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="flex items-center gap-1 text-[11px] text-slate-400 mr-1 whitespace-nowrap shrink-0">
+                    <Box className="w-3.5 h-3.5 text-amber-400/90" />
+                    <span>Blender (.glb)</span>
+                  </span>
+                  {GLB_EXPORT_OPTIONS.map((opt) => {
+                    const isExporting = glbExporting === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={glbExporting !== null}
+                        onClick={() => onExportGlb(opt.id)}
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:cursor-not-allowed ${
+                          isExporting
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-white/8 hover:bg-white/16 text-slate-200 disabled:opacity-45'
+                        }`}
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{isExporting ? 'Exporting...' : opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {glbError && <p className="text-xs text-rose-400">{glbError}</p>}
+
+                {lastGlbInfo && !glbError && (
+                  <p className="text-[11px] text-slate-400">
+                    Saved <span className="text-slate-200 font-medium">{lastGlbInfo.filename}</span>{' '}
+                    <span className="font-mono-nums">
+                      ({(lastGlbInfo.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
+                    </span>
+                    {' · '}Import in Blender via File → Import → glTF 2.0
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </div>

@@ -8,6 +8,17 @@ export type RecordingStatus = 'idle' | 'recording' | 'paused';
 
 export type PlayerMode = 'walking' | 'entering' | 'driving' | 'exiting';
 
+export type GlbExportTarget = 'full' | 'car' | 'character' | 'buildings' | 'street' | 'traffic';
+
+export const GLB_EXPORT_OPTIONS: { id: GlbExportTarget; label: string; filename: string }[] = [
+  { id: 'full', label: 'Full Scene', filename: 'meridian-street-scene.glb' },
+  { id: 'car', label: 'Hero Car', filename: 'hero-car.glb' },
+  { id: 'character', label: 'Character', filename: 'hero-character.glb' },
+  { id: 'buildings', label: 'Buildings & Café', filename: 'buildings-and-cafe.glb' },
+  { id: 'street', label: 'Street & Props', filename: 'street-and-props.glb' },
+  { id: 'traffic', label: 'Traffic', filename: 'active-traffic.glb' },
+];
+
 export interface PlayerHudState {
   mode: PlayerMode;
   nearCar: boolean;
