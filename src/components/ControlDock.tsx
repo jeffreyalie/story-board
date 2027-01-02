@@ -15,7 +15,9 @@ import {
   Gamepad2,
   Pause,
   Play,
+  Repeat,
   RotateCcw,
+  RotateCw,
   Square,
   Sun,
   User,
@@ -764,6 +766,88 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset</span>
+                </button>
+              </div>
+
+              {/* Orbit Tour Options: 180° / 360°, CW / CCW, Loop */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-white/10">
+                <span className="text-[11px] text-slate-400 whitespace-nowrap">Orbit Tour</span>
+
+                <div className="flex items-center gap-1">
+                  {([180, 360] as const).map((span) => (
+                    <button
+                      key={span}
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          camera: { ...prev.camera, orbitSpan: span },
+                        }))
+                      }
+                      className={`px-2.5 py-1 rounded text-xs font-mono-nums font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        config.camera.orbitSpan === span
+                          ? 'bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/50'
+                          : 'bg-white/6 text-slate-300 hover:bg-white/14 hover:text-white'
+                      }`}
+                    >
+                      {span}°
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        camera: { ...prev.camera, orbitDirection: 'cw' },
+                      }))
+                    }
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      config.camera.orbitDirection === 'cw'
+                        ? 'bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/50'
+                        : 'bg-white/6 text-slate-300 hover:bg-white/14 hover:text-white'
+                    }`}
+                  >
+                    <RotateCw className="w-3 h-3" />
+                    <span>Clockwise</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        camera: { ...prev.camera, orbitDirection: 'ccw' },
+                      }))
+                    }
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      config.camera.orbitDirection === 'ccw'
+                        ? 'bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/50'
+                        : 'bg-white/6 text-slate-300 hover:bg-white/14 hover:text-white'
+                    }`}
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Counter-Clockwise</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      camera: { ...prev.camera, orbitLoop: !prev.camera.orbitLoop },
+                    }))
+                  }
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    config.camera.orbitLoop
+                      ? 'bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/50'
+                      : 'bg-white/6 text-slate-300 hover:bg-white/14 hover:text-white'
+                  }`}
+                >
+                  <Repeat className="w-3 h-3" />
+                  <span>Loop {config.camera.orbitLoop ? 'On' : 'Off'}</span>
                 </button>
               </div>
 

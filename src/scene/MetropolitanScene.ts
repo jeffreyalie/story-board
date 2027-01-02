@@ -178,6 +178,9 @@ export class MetropolitanScene {
   private activePreset: CameraPresetId = 'hero';
   private presetTransitionAlpha = 0; // >0 while lerping into a newly selected preset
   private orbitAngle = 0.55;
+  private orbitStartAngle = 0.55;
+  private orbitProgressRad = 0;
+  private orbitPingPongDir: 1 | -1 = 1;
   private handheldPhase = 0;
   private lastFollowPos = new THREE.Vector3(-7.95, 0.16, 1.55);
   private userOrbitedSincePreset = false;
@@ -556,12 +559,26 @@ export class MetropolitanScene {
     const prevWeather = this.config.weather;
     const prevAudio = this.config.ambientAudio;
     const prevFov = this.config.camera.fov;
+    const prevOrbitSpan = this.config.camera.orbitSpan;
+    const prevOrbitDir = this.config.camera.orbitDirection;
+    const prevOrbitLoop = this.config.camera.orbitLoop;
     this.config = structuredClone(next);
 
     this.heroChar.applyConfig(this.config.character, this.config.weather);
     this.heroCar.setPaintColor(this.config.character.carColor);
     this.pedestrians.setCount(this.config.pedestrianCount);
     this.traffic.setCount(this.config.trafficCount);
+
+    if (
+      this.activePreset === 'orbit' &&
+      (prevOrbitSpan !== this.config.camera.orbitSpan ||
+        prevOrbitDir !== this.config.camera.orbitDirection ||
+        prevOrbitLoop !== this.config.camera.orbitLoop)
+    ) {
+      this.orbitStartAngle = this.orbitAngle;
+      this.orbitProgressRad = 0;
+      this.orbitPingPongDir = 1;
+    }
 
     if (prevAudio !== this.config.ambientAudio || prevWeather !== this.config.weather) {
       this.audio.setEnabled(this.config.ambientAudio, this.config.weather);
@@ -580,7 +597,10 @@ export class MetropolitanScene {
       this.getActiveSubjectPosition(this._subjectPos);
       const dx = this.camera.position.x - this._subjectPos.x;
       const dz = this.camera.position.z - this._subjectPos.z;
-      this.orbitAngle = Math.atan2(dx, dz);
+      this.orbitStartAngle = Math.atan2(dx, dz);
+      this.orbitAngle = this.orbitStartAngle;
+      this.orbitProgressRad = 0;
+      this.orbitPingPongDir = 1;
       return;
     }
     this.presetTransitionAlpha = 1.0;
@@ -1023,7 +1043,27 @@ export class MetropolitanScene {
       if (this.sceneMode === 'cafe') {
         // Dedicated interior camera framing inside Café Lumière (keeps clear of walls & ceiling)
         if (this.activePreset === 'orbit') {
-          this.orbitAngle += dt * this.config.camera.orbitSpeed * 0.5;
+          const step = dt * this.config.camera.orbitSpeed * 0.5;
+          const baseDir = this.config.camera.orbitDirection === 'cw' ? -1 : 1;
+          if (this.config.camera.orbitSpan === 180) {
+            if (this.config.camera.orbitLoop) {
+              this.orbitProgressRad += step * this.orbitPingPongDir;
+              if (this.orbitProgressRad >= Math.PI) {
+                this.orbitProgressRad = Math.PI;
+                this.orbitPingPongDir = -1;
+              } else if (this.orbitProgressRad <= 0) {
+                this.orbitProgressRad = 0;
+                this.orbitPingPongDir = 1;
+              }
+            } else {
+              this.orbitProgressRad = Math.min(Math.PI, this.orbitProgressRad + step);
+            }
+          } else {
+            this.orbitProgressRad = this.config.camera.orbitLoop
+              ? (this.orbitProgressRad + step) % (Math.PI * 2)
+              : Math.min(Math.PI * 2, this.orbitProgressRad + step);
+          }
+          this.orbitAngle = this.orbitStartAngle + baseDir * this.orbitProgressRad;
           const radius = 3.2;
           this._goalCamPos.set(
             this._subjectPos.x + Math.sin(this.orbitAngle) * radius,
@@ -1093,7 +1133,27 @@ export class MetropolitanScene {
           this.controls.target.add(this._subjectDelta);
         }
       } else if (this.activePreset === 'orbit') {
-        this.orbitAngle += dt * this.config.camera.orbitSpeed * 0.65;
+        const step = dt * this.config.camera.orbitSpeed * 0.65;
+        const baseDir = this.config.camera.orbitDirection === 'cw' ? -1 : 1;
+        if (this.config.camera.orbitSpan === 180) {
+          if (this.config.camera.orbitLoop) {
+            this.orbitProgressRad += step * this.orbitPingPongDir;
+            if (this.orbitProgressRad >= Math.PI) {
+              this.orbitProgressRad = Math.PI;
+              this.orbitPingPongDir = -1;
+            } else if (this.orbitProgressRad <= 0) {
+              this.orbitProgressRad = 0;
+              this.orbitPingPongDir = 1;
+            }
+          } else {
+            this.orbitProgressRad = Math.min(Math.PI, this.orbitProgressRad + step);
+          }
+        } else {
+          this.orbitProgressRad = this.config.camera.orbitLoop
+            ? (this.orbitProgressRad + step) % (Math.PI * 2)
+            : Math.min(Math.PI * 2, this.orbitProgressRad + step);
+        }
+        this.orbitAngle = this.orbitStartAngle + baseDir * this.orbitProgressRad;
         const radius = this.playerMode === 'driving' ? 10.5 : 8.5;
         this._goalCamPos.set(
           this._subjectPos.x + Math.sin(this.orbitAngle) * radius,

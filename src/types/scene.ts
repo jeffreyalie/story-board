@@ -22,9 +22,16 @@ export interface PlayerHudState {
   speedKmh: number;
 }
 
+export type OrbitSpan = 180 | 360;
+
+export type OrbitDirection = 'cw' | 'ccw';
+
 export interface CameraSettings {
   fov: number; // 28..75
   orbitSpeed: number; // 0.1..1.5
+  orbitSpan: OrbitSpan;
+  orbitDirection: OrbitDirection;
+  orbitLoop: boolean;
   handheld: boolean;
   followTarget: boolean;
 }
@@ -111,6 +118,9 @@ export const DEFAULT_SCENE_CONFIG: SceneConfig = {
   camera: {
     fov: 46,
     orbitSpeed: 0.45,
+    orbitSpan: 360,
+    orbitDirection: 'cw',
+    orbitLoop: true,
     handheld: false,
     followTarget: true,
   },
