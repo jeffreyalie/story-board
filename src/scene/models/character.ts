@@ -576,11 +576,11 @@ export function buildHeroCharacter(
 
     if (seated) {
       // Seated driving posture inside the cabin gripping the steering wheel
-      hipsY = 0.56;
-      spineRotX = -0.12;
+      hipsY = 0.48;
+      spineRotX = -0.06;
       spineRotZ = steerInput * -0.06;
       headRotY = steerInput * 0.18;
-      headRotX = 0.05;
+      headRotX = 0.04;
       headRotZ = 0;
 
       // Legs bent forward toward pedals
@@ -590,12 +590,12 @@ export function buildHeroCharacter(
       rkX = 1.2;
 
       // Hands forward on steering wheel with realistic turn shift
-      lsX = -1.05 - steerInput * 0.18;
-      lsZ = -0.16;
-      leX = -0.45;
-      rsX = -1.05 + steerInput * 0.18;
-      rsZ = 0.16;
-      reX = -0.45;
+      lsX = -0.92 - steerInput * 0.18;
+      lsZ = -0.14;
+      leX = -0.52;
+      rsX = -0.92 + steerInput * 0.18;
+      rsZ = 0.14;
+      reX = -0.52;
     } else if (isMoving) {
       // Dynamic player-driven walking gait synced directly to ground velocity
       walkPhase += dt * walkSpeed * 3.1;

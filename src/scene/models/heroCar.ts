@@ -20,6 +20,7 @@ export function buildHeroCar(
   initialColor: string
 ): HeroCarResult {
   const group = new THREE.Group();
+  group.scale.setScalar(1.15);
   const geos: THREE.BufferGeometry[] = [];
   const localMats: THREE.Material[] = [];
 
@@ -192,9 +193,9 @@ export function buildHeroCar(
 
   // Steering wheel (Left-hand drive seat is at +X when facing +Z!)
   const steeringPivot = new THREE.Group();
-  steeringPivot.position.set(0.42, 0.86, 0.3);
+  steeringPivot.position.set(0.42, 0.84, 0.32);
   steeringPivot.rotation.x = -0.45;
-  const swRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.155, 0.022, 8, 18)), trimDark);
+  const swRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.16, 0.024, 8, 18)), trimDark);
   steeringPivot.add(swRim);
   const swSpoke = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.032, 0.025)), mats.chrome);
   steeringPivot.add(swSpoke);
@@ -203,33 +204,33 @@ export function buildHeroCar(
   // Sculpted driver (+X) & passenger (-X) leather seats
   for (const sx of [0.42, -0.42]) {
     const seatBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.14, 0.5)), interiorLeather);
-    seatBase.position.set(sx, 0.45, -0.18);
+    seatBase.position.set(sx, 0.44, -0.18);
     group.add(seatBase);
-    const seatBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.62, 0.12)), interiorLeather);
+    const seatBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.64, 0.12)), interiorLeather);
     seatBack.position.set(sx, 0.78, -0.42);
     seatBack.rotation.x = -0.18;
     group.add(seatBack);
     const headrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.18, 0.1)), interiorLeather);
-    headrest.position.set(sx, 1.15, -0.48);
+    headrest.position.set(sx, 1.17, -0.48);
     group.add(headrest);
   }
 
-  // Painted roof cap panel + A/C pillars + front/rear windshields
-  const roofCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.48, 0.07, 1.48)), paintMat);
-  roofCap.position.set(0, 1.46, -0.26);
+  // Painted roof cap panel + A/C pillars + front/rear windshields (generous headroom for seated driver)
+  const roofCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.5, 0.075, 1.54)), paintMat);
+  roofCap.position.set(0, 1.54, -0.24);
   roofCap.castShadow = true;
   group.add(roofCap);
 
   // Side pillars (A & C)
   for (const side of [-1, 1]) {
-    const aPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.68, 0.09)), paintMat);
-    aPillar.position.set(side * 0.74, 1.18, 0.62);
+    const aPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.085, 0.8, 0.095)), paintMat);
+    aPillar.position.set(side * 0.74, 1.22, 0.64);
     aPillar.rotation.x = -0.58;
     aPillar.castShadow = true;
     group.add(aPillar);
 
-    const cPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.78, 0.14)), paintMat);
-    cPillar.position.set(side * 0.74, 1.18, -1.16);
+    const cPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.115, 0.88, 0.145)), paintMat);
+    cPillar.position.set(side * 0.74, 1.22, -1.16);
     cPillar.rotation.x = 0.68;
     cPillar.castShadow = true;
     group.add(cPillar);
@@ -241,16 +242,16 @@ export function buildHeroCar(
   }
 
   // Front windshield glass
-  const windshield = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.42, 0.72)), cabinGlassMat);
-  windshield.position.set(0, 1.18, 0.64);
-  windshield.rotation.x = -0.68;
+  const windshield = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.44, 0.82)), cabinGlassMat);
+  windshield.position.set(0, 1.22, 0.66);
+  windshield.rotation.x = -0.62;
   windshield.renderOrder = 2;
   group.add(windshield);
 
   // Rear fastback window glass
-  const rearGlass = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.4, 0.78)), cabinGlassMat);
-  rearGlass.position.set(0, 1.18, -1.18);
-  rearGlass.rotation.x = Math.PI + 0.72;
+  const rearGlass = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.42, 0.86)), cabinGlassMat);
+  rearGlass.position.set(0, 1.22, -1.18);
+  rearGlass.rotation.x = Math.PI + 0.68;
   rearGlass.renderOrder = 2;
   group.add(rearGlass);
 
@@ -282,9 +283,9 @@ export function buildHeroCar(
     handle.position.set(side * 0.075, 0.16, -1.06);
     pivot.add(handle);
 
-    // Window pane sitting on top of door
-    const winPane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.18, 0.42)), cabinGlassMat);
-    winPane.position.set(-side * 0.08, 0.53, -0.74);
+    // Window pane sitting on top of door meeting raised roofline
+    const winPane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.22, 0.56)), cabinGlassMat);
+    winPane.position.set(-side * 0.08, 0.6, -0.74);
     winPane.rotation.y = side * (Math.PI / 2);
     winPane.rotation.z = side * 0.0;
     winPane.renderOrder = 2;
@@ -308,7 +309,7 @@ export function buildHeroCar(
 
   // Invisible anchor nodes for exact world-space seat & door entry targeting
   const seatAnchor = new THREE.Object3D();
-  seatAnchor.position.set(0.42, 0.12, -0.14);
+  seatAnchor.position.set(0.42, 0.08, -0.18);
   group.add(seatAnchor);
 
   const leftEntryAnchor = new THREE.Object3D();

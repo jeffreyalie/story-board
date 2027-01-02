@@ -416,7 +416,7 @@ export class MetropolitanScene {
         return;
       }
       const carDist = this.heroChar.group.position.distanceTo(this.heroCar.group.position);
-      if (carDist <= 3.95) {
+      if (carDist <= 4.35) {
         this.startEnteringCar();
       }
     } else if (this.playerMode === 'driving') {
@@ -775,8 +775,8 @@ export class MetropolitanScene {
         const sy = Math.sin(-this.heroCar.group.rotation.y);
         const localX = dx * cy - dz * sy;
         const localZ = dx * sy + dz * cy;
-        if (Math.abs(localX) < 1.28 && Math.abs(localZ) < 2.55) {
-          const pushX = localX >= 0 ? 1.29 : -1.29;
+        if (Math.abs(localX) < 1.46 && Math.abs(localZ) < 2.9) {
+          const pushX = localX >= 0 ? 1.48 : -1.48;
           const invC = Math.cos(this.heroCar.group.rotation.y);
           const invS = Math.sin(this.heroCar.group.rotation.y);
           nx = carPos.x + (pushX * invC - localZ * invS);
@@ -794,7 +794,7 @@ export class MetropolitanScene {
           : groundHeightAt(this.heroChar.group.position.x);
       this.heroChar.group.position.y = THREE.MathUtils.damp(this.heroChar.group.position.y, targetY, 16, dt);
 
-      this.nearCar = this.heroChar.group.position.distanceTo(this.heroCar.group.position) <= 3.95;
+      this.nearCar = this.heroChar.group.position.distanceTo(this.heroCar.group.position) <= 4.35;
       this.nearCafeDoor = this.heroChar.group.position.distanceTo(this.cafeInterior.doorWorldPos) <= 3.1;
 
       // Also gently decay car speed to 0 when unoccupied
@@ -878,7 +878,7 @@ export class MetropolitanScene {
       this.heroCar.group.position.z = cz;
 
       // Wheel spin + steering visuals + brake lights
-      this.heroCar.setWheelKinematics(this.carSteerAngle, (this.carSpeed * dt) / 0.36);
+      this.heroCar.setWheelKinematics(this.carSteerAngle, (this.carSpeed * dt) / 0.414);
       this.heroCar.setBraking(isBraking && Math.abs(this.carSpeed) > 0.1);
 
       // Keep seated character glued to driver seat inside moving car
