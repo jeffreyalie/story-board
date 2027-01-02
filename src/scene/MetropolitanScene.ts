@@ -162,7 +162,8 @@ export class MetropolitanScene {
   private activeDoorSide: 'left' | 'right' = 'right';
   private leftDoorAmount = 0;
   private rightDoorAmount = 0;
-  private doorPinnedOpen = false;
+  private leftDoorPinnedOpen = false;
+  private rightDoorPinnedOpen = false;
   private cafeDoorTargetOpen = false;
   private cafeDoorAmount = 0;
   private nearCafeDoor = false;
@@ -201,6 +202,9 @@ export class MetropolitanScene {
   private readonly _entryStart = new THREE.Vector3();
   private readonly _upAxis = new THREE.Vector3(0, 1, 0);
   private readonly _baseCamOffset = new THREE.Vector3();
+  private readonly _raycaster = new THREE.Raycaster();
+  private readonly _pointerNdc = new THREE.Vector2();
+  private pointerDownPos = { x: 0, y: 0 };
 
   // MediaRecorder video capture state
   private recorder: MediaRecorder | null = null;
@@ -345,6 +349,8 @@ export class MetropolitanScene {
     window.addEventListener('keyup', this.handleKeyUp);
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -400,6 +406,33 @@ export class MetropolitanScene {
 
   private handleContextRestored = () => {
     this.callbacks.onContextLost?.(false);
+  };
+
+  private handlePointerDown = (e: PointerEvent) => {
+    this.pointerDownPos.x = e.clientX;
+    this.pointerDownPos.y = e.clientY;
+  };
+
+  private handlePointerUp = (e: PointerEvent) => {
+    // Ignore drags (camera orbit) — only treat crisp clicks as door interactions
+    const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+    if (dist > 6) return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this._pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this._pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this._raycaster.setFromCamera(this._pointerNdc, this.camera);
+
+    const doorHits = this._raycaster.intersectObjects(
+      [this.heroCar.leftDoorPivot, this.heroCar.rightDoorPivot],
+      true
+    );
+    if (doorHits.length > 0) {
+      const side = doorHits[0].object.userData.carDoorSide as 'left' | 'right' | undefined;
+      if (side) {
+        this.toggleDoor(side);
+      }
+    }
   };
 
   public setVirtualInput(input: { forward: number; turn: number }) {
@@ -477,12 +510,15 @@ export class MetropolitanScene {
     this.emitHud(true);
   }
 
-  public toggleDoor() {
-    if (this.playerMode === 'walking') {
-      this.activeDoorSide = this.pickNearestDoorSide();
-      this.doorPinnedOpen = !this.doorPinnedOpen;
-      this.emitHud(true);
+  public toggleDoor(side?: 'left' | 'right') {
+    const targetSide = side ?? this.pickNearestDoorSide();
+    this.activeDoorSide = targetSide;
+    if (targetSide === 'left') {
+      this.leftDoorPinnedOpen = !this.leftDoorPinnedOpen;
+    } else {
+      this.rightDoorPinnedOpen = !this.rightDoorPinnedOpen;
     }
+    this.emitHud(true);
   }
 
   private pickNearestDoorSide(): 'left' | 'right' {
@@ -495,7 +531,8 @@ export class MetropolitanScene {
 
   private startEnteringCar() {
     this.activeDoorSide = this.pickNearestDoorSide();
-    this.doorPinnedOpen = false;
+    if (this.activeDoorSide === 'left') this.leftDoorPinnedOpen = false;
+    else this.rightDoorPinnedOpen = false;
     this.playerMode = 'entering';
     this.transitionTimer = 0;
     this.charWalkSpeed = 0;
@@ -504,9 +541,9 @@ export class MetropolitanScene {
   }
 
   private startExitingCar() {
-    // Prefer exiting onto the sidewalk side if car is near west curb, else right side clear of traffic
-    this.activeDoorSide = this.heroCar.group.position.x < -1.0 ? 'right' : 'left';
-    this.doorPinnedOpen = false;
+    // Driver exits from the right-hand drive (-X) door onto the sidewalk
+    this.activeDoorSide = 'right';
+    this.rightDoorPinnedOpen = false;
     this.playerMode = 'exiting';
     this.transitionTimer = 0;
     this.carSpeed = 0;
@@ -728,8 +765,8 @@ export class MetropolitanScene {
 
   private stepPlayerAndCar(dt: number) {
     const input = this.getMovementInput();
-    let targetLeftDoor = this.doorPinnedOpen && this.activeDoorSide === 'left' ? 1 : 0;
-    let targetRightDoor = this.doorPinnedOpen && this.activeDoorSide === 'right' ? 1 : 0;
+    let targetLeftDoor = this.leftDoorPinnedOpen ? 1 : 0;
+    let targetRightDoor = this.rightDoorPinnedOpen ? 1 : 0;
 
     if (this.playerMode === 'walking') {
       // Smooth turn left / right
@@ -965,6 +1002,8 @@ export class MetropolitanScene {
       sceneMode: this.sceneMode,
       nearCar: this.nearCar,
       doorOpen: this.leftDoorAmount > 0.25 || this.rightDoorAmount > 0.25,
+      leftDoorOpen: this.leftDoorAmount > 0.25,
+      rightDoorOpen: this.rightDoorAmount > 0.25,
       nearCafeDoor: this.nearCafeDoor,
       cafeDoorOpen: this.cafeDoorAmount > 0.25,
       speedKmh: Math.round(Math.abs(this.carSpeed) * 3.6),
@@ -1280,6 +1319,8 @@ export class MetropolitanScene {
     window.removeEventListener('keyup', this.handleKeyUp);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
 
     this.controls.removeEventListener('start', this.onControlsStart);
     this.controls.dispose();

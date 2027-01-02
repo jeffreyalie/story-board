@@ -64,7 +64,7 @@ interface ControlDockProps {
   onSelectPreset: (preset: CameraPresetId) => void;
   onResetCamera: () => void;
   onInteractCar: () => void;
-  onToggleDoor: () => void;
+  onToggleDoor: (side?: 'left' | 'right') => void;
   onToggleCafeDoor: () => void;
   onVirtualInput: (input: { forward: number; turn: number }) => void;
   onStartRecording: () => void;
@@ -303,16 +303,25 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   <span>{playerHud.cafeDoorOpen ? 'Close Café Door' : 'Open Café Door'}</span>
                 </button>
 
-                {playerHud.mode === 'walking' && (
-                  <button
-                    type="button"
-                    onClick={onToggleDoor}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/8 hover:bg-white/16 text-slate-100 text-xs font-medium cursor-pointer whitespace-nowrap"
-                  >
-                    <DoorOpen className="w-3.5 h-3.5" />
-                    <span>{playerHud.doorOpen ? 'Close Car Door' : 'Open Car Door'}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onToggleDoor('right')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/8 hover:bg-white/16 text-slate-100 text-xs font-medium cursor-pointer whitespace-nowrap"
+                  title="Open or close right (driver) door"
+                >
+                  <DoorOpen className="w-3.5 h-3.5" />
+                  <span>{playerHud.rightDoorOpen ? 'Close Right Door' : 'Open Right Door'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleDoor('left')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/8 hover:bg-white/16 text-slate-100 text-xs font-medium cursor-pointer whitespace-nowrap"
+                  title="Open or close left (passenger) door"
+                >
+                  <DoorOpen className="w-3.5 h-3.5" />
+                  <span>{playerHud.leftDoorOpen ? 'Close Left Door' : 'Open Left Door'}</span>
+                </button>
 
                 <button
                   type="button"

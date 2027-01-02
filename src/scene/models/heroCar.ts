@@ -4,6 +4,8 @@ import { ProceduralTextureSet } from '../textures';
 
 export interface HeroCarResult {
   group: THREE.Group;
+  leftDoorPivot: THREE.Group;
+  rightDoorPivot: THREE.Group;
   setPaintColor: (hex: string) => void;
   setLightLevel: (level: number) => void; // 0 = day, 1 = night/fog
   setBraking: (braking: boolean) => void;
@@ -191,9 +193,9 @@ export function buildHeroCar(
   consoleMesh.position.set(0, 0.5, -0.05);
   group.add(consoleMesh);
 
-  // Steering wheel (Left-hand drive seat is at +X when facing +Z!)
+  // Steering wheel (Right-hand drive: driver seat is at -X when facing +Z!)
   const steeringPivot = new THREE.Group();
-  steeringPivot.position.set(0.42, 0.84, 0.32);
+  steeringPivot.position.set(-0.42, 0.84, 0.32);
   steeringPivot.rotation.x = -0.45;
   const swRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.16, 0.024, 8, 18)), trimDark);
   steeringPivot.add(swRim);
@@ -201,8 +203,8 @@ export function buildHeroCar(
   steeringPivot.add(swSpoke);
   group.add(steeringPivot);
 
-  // Sculpted driver (+X) & passenger (-X) leather seats
-  for (const sx of [0.42, -0.42]) {
+  // Sculpted driver (-X right side) & passenger (+X left side) leather seats
+  for (const sx of [-0.42, 0.42]) {
     const seatBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.14, 0.5)), interiorLeather);
     seatBase.position.set(sx, 0.44, -0.18);
     group.add(seatBase);
@@ -303,13 +305,19 @@ export function buildHeroCar(
     return pivot;
   }
 
-  const leftDoorPivot = buildHingedDoor(1); // +X side (traffic/driver side)
-  const rightDoorPivot = buildHingedDoor(-1); // -X side (curb/sidewalk side)
+  const leftDoorPivot = buildHingedDoor(1); // +X side (left / passenger side)
+  const rightDoorPivot = buildHingedDoor(-1); // -X side (right / driver side)
+  leftDoorPivot.traverse((obj) => {
+    obj.userData.carDoorSide = 'left';
+  });
+  rightDoorPivot.traverse((obj) => {
+    obj.userData.carDoorSide = 'right';
+  });
   group.add(leftDoorPivot, rightDoorPivot);
 
-  // Invisible anchor nodes for exact world-space seat & door entry targeting
+  // Invisible anchor nodes for exact world-space seat (right-hand drive -X) & door entry targeting
   const seatAnchor = new THREE.Object3D();
-  seatAnchor.position.set(0.42, 0.08, -0.18);
+  seatAnchor.position.set(-0.42, 0.08, -0.18);
   group.add(seatAnchor);
 
   const leftEntryAnchor = new THREE.Object3D();
@@ -452,6 +460,8 @@ export function buildHeroCar(
 
   return {
     group,
+    leftDoorPivot,
+    rightDoorPivot,
     setPaintColor: (hex: string) => {
       paintMat.color.set(hex);
     },

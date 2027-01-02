@@ -15,6 +15,8 @@ export interface PlayerHudState {
   sceneMode: SceneMode;
   nearCar: boolean;
   doorOpen: boolean;
+  leftDoorOpen: boolean;
+  rightDoorOpen: boolean;
   nearCafeDoor: boolean;
   cafeDoorOpen: boolean;
   speedKmh: number;

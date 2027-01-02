@@ -29,6 +29,8 @@ export default function App() {
     sceneMode: 'outside',
     nearCar: true,
     doorOpen: false,
+    leftDoorOpen: false,
+    rightDoorOpen: false,
     nearCafeDoor: false,
     cafeDoorOpen: false,
     speedKmh: 0,
@@ -91,8 +93,8 @@ export default function App() {
     engineRef.current?.triggerInteract();
   }, []);
 
-  const handleToggleDoor = useCallback(() => {
-    engineRef.current?.toggleDoor();
+  const handleToggleDoor = useCallback((side?: 'left' | 'right') => {
+    engineRef.current?.toggleDoor(side);
   }, []);
 
   const handleToggleCafeDoor = useCallback(() => {
