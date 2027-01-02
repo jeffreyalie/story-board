@@ -6,6 +6,28 @@ export type RecordingQuality = 'standard' | 'high' | 'cinema';
 
 export type RecordingStatus = 'idle' | 'recording' | 'paused';
 
+export type AnimationStatus = 'idle' | 'recording' | 'record_paused' | 'playing' | 'paused';
+
+export interface TimelineState {
+  status: AnimationStatus;
+  currentTime: number;
+  duration: number;
+  recordedDuration: number;
+  trimStart: number;
+  trimEnd: number;
+  hasAnimation: boolean;
+}
+
+export const DEFAULT_TIMELINE_STATE: TimelineState = {
+  status: 'idle',
+  currentTime: 0,
+  duration: 10,
+  recordedDuration: 0,
+  trimStart: 0,
+  trimEnd: 10,
+  hasAnimation: false,
+};
+
 export type SceneMode = 'outside' | 'cafe';
 
 export type PlayerMode = 'walking' | 'entering' | 'driving' | 'exiting';

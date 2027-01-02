@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -11,15 +11,16 @@ import {
   Circle,
   DoorOpen,
   Download,
-  Film,
   Gamepad2,
   Pause,
   Play,
   Repeat,
   RotateCcw,
   RotateCw,
+  SkipBack,
   Square,
   Sun,
+  Trash2,
   User,
   Users,
   Volume2,
@@ -45,18 +46,26 @@ import {
   SceneConfig,
   TIME_PRESETS,
   TOP_COLORS,
+  TimelineState,
   WEATHER_OPTIONS,
   formatClock,
   formatDuration,
 } from '../types/scene';
 
-type DockTab = 'move' | 'environment' | 'character' | 'crowd' | 'camera' | 'record';
+type DockTab = 'move' | 'environment' | 'character' | 'crowd' | 'camera';
+
+type DragHandle = 'playhead' | 'trimStart' | 'trimEnd';
+
+function formatTenths(seconds: number): string {
+  return seconds.toFixed(1);
+}
 
 interface ControlDockProps {
   config: SceneConfig;
   activePreset: CameraPresetId;
   collapsed: boolean;
   playerHud: PlayerHudState;
+  timeline: TimelineState;
   recordingStatus: RecordingStatus;
   recordingSeconds: number;
   lastClip: RecordedClipInfo | null;
@@ -69,10 +78,20 @@ interface ControlDockProps {
   onToggleDoor: (side?: 'left' | 'right') => void;
   onToggleCafeDoor: () => void;
   onVirtualInput: (input: { forward: number; turn: number }) => void;
-  onStartRecording: () => void;
-  onPauseRecording: () => void;
-  onResumeRecording: () => void;
-  onStopRecording: () => void;
+  onStartAnimRecording: () => void;
+  onPauseAnimRecording: () => void;
+  onResumeAnimRecording: () => void;
+  onStopAnimRecording: () => void;
+  onPlayTimeline: () => void;
+  onPauseTimeline: () => void;
+  onSeekTimeline: (timeSec: number) => void;
+  onSetTimelineDuration: (seconds: number) => void;
+  onSetTimelineTrim: (startSec: number, endSec: number) => void;
+  onClearAnimation: () => void;
+  onExportMp4: () => void;
+  onPauseExport: () => void;
+  onResumeExport: () => void;
+  onStopExport: () => void;
   onSnapshot: () => void;
   onDownloadClip: (clip: RecordedClipInfo) => void;
   onPreviewClip: (clip: RecordedClipInfo) => void;
@@ -121,6 +140,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   activePreset,
   collapsed,
   playerHud,
+  timeline,
   recordingStatus,
   recordingSeconds,
   lastClip,
@@ -133,15 +153,43 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onToggleDoor,
   onToggleCafeDoor,
   onVirtualInput,
-  onStartRecording,
-  onPauseRecording,
-  onResumeRecording,
-  onStopRecording,
+  onStartAnimRecording,
+  onPauseAnimRecording,
+  onResumeAnimRecording,
+  onStopAnimRecording,
+  onPlayTimeline,
+  onPauseTimeline,
+  onSeekTimeline,
+  onSetTimelineDuration,
+  onSetTimelineTrim,
+  onClearAnimation,
+  onExportMp4,
+  onPauseExport,
+  onResumeExport,
+  onStopExport,
   onSnapshot,
   onDownloadClip,
   onPreviewClip,
 }) => {
   const [tab, setTab] = useState<DockTab>('move');
+  const timelineBarRef = useRef<HTMLDivElement | null>(null);
+  const draggingHandleRef = useRef<DragHandle | null>(null);
+
+  const [durationDraft, setDurationDraft] = useState(() => String(Math.round(timeline.duration)));
+  const [trimStartDraft, setTrimStartDraft] = useState(() => formatTenths(timeline.trimStart));
+  const [trimEndDraft, setTrimEndDraft] = useState(() => formatTenths(timeline.trimEnd));
+
+  useEffect(() => {
+    setDurationDraft(String(Number(timeline.duration.toFixed(1))));
+  }, [timeline.duration]);
+
+  useEffect(() => {
+    setTrimStartDraft(formatTenths(timeline.trimStart));
+  }, [timeline.trimStart]);
+
+  useEffect(() => {
+    setTrimEndDraft(formatTenths(timeline.trimEnd));
+  }, [timeline.trimEnd]);
 
   const updateChar = (patch: Partial<CharacterConfig>) => {
     onChangeConfig((prev) => ({
@@ -156,11 +204,102 @@ export const ControlDock: React.FC<ControlDockProps> = ({
     { id: 'character', label: 'Character', icon: <User className="w-3.5 h-3.5" /> },
     { id: 'crowd', label: 'People & Traffic', icon: <Users className="w-3.5 h-3.5" /> },
     { id: 'camera', label: 'Camera', icon: <Camera className="w-3.5 h-3.5" /> },
-    { id: 'record', label: 'Record', icon: <Film className="w-3.5 h-3.5" /> },
   ];
 
-  const isBusyRecording = recordingStatus !== 'idle';
+  const isExporting = recordingStatus !== 'idle';
+  const isAnimRecording = timeline.status === 'recording';
+  const isAnimRecordPaused = timeline.status === 'record_paused';
+  const isAnimPlaying = timeline.status === 'playing';
+  const isBusyExportOrRecord = isExporting || isAnimRecording;
   const clearInput = () => onVirtualInput({ forward: 0, turn: 0 });
+
+  const safeDuration = Math.max(2, timeline.duration);
+  const pct = (sec: number) => `${Math.max(0, Math.min(100, (sec / safeDuration) * 100))}%`;
+
+  const timeFromClientX = (clientX: number): number => {
+    const el = timelineBarRef.current;
+    if (!el) return timeline.currentTime;
+    const rect = el.getBoundingClientRect();
+    const ratio = rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0;
+    return ratio * safeDuration;
+  };
+
+  const applyDragAt = (clientX: number) => {
+    const handle = draggingHandleRef.current;
+    if (!handle) return;
+    const t = timeFromClientX(clientX);
+    if (handle === 'playhead') {
+      onSeekTimeline(t);
+    } else if (handle === 'trimStart') {
+      onSetTimelineTrim(t, timeline.trimEnd);
+    } else if (handle === 'trimEnd') {
+      onSetTimelineTrim(timeline.trimStart, t);
+    }
+  };
+
+  const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isExporting) return;
+    const target = e.target as HTMLElement;
+    const handleAttr = target.closest('[data-handle]')?.getAttribute('data-handle') as
+      | DragHandle
+      | null
+      | undefined;
+    draggingHandleRef.current = handleAttr || 'playhead';
+    e.currentTarget.setPointerCapture(e.pointerId);
+    applyDragAt(e.clientX);
+  };
+
+  const handleTrackPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingHandleRef.current) return;
+    applyDragAt(e.clientX);
+  };
+
+  const handleTrackPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingHandleRef.current) return;
+    draggingHandleRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const commitDuration = () => {
+    const parsed = parseFloat(durationDraft);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.max(2, Math.min(120, Math.round(parsed * 10) / 10));
+      onSetTimelineDuration(clamped);
+      setDurationDraft(String(clamped));
+    } else {
+      setDurationDraft(String(Number(timeline.duration.toFixed(1))));
+    }
+  };
+
+  const commitTrimStart = () => {
+    const parsed = parseFloat(trimStartDraft);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.max(0, Math.min(timeline.trimEnd - 0.5, parsed));
+      onSetTimelineTrim(clamped, timeline.trimEnd);
+      setTrimStartDraft(formatTenths(clamped));
+    } else {
+      setTrimStartDraft(formatTenths(timeline.trimStart));
+    }
+  };
+
+  const commitTrimEnd = () => {
+    const parsed = parseFloat(trimEndDraft);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.max(timeline.trimStart + 0.5, Math.min(safeDuration, parsed));
+      onSetTimelineTrim(timeline.trimStart, clamped);
+      setTrimEndDraft(formatTenths(clamped));
+    } else {
+      setTrimEndDraft(formatTenths(timeline.trimEnd));
+    }
+  };
+
+  const tickStep = safeDuration <= 12 ? 1 : safeDuration <= 30 ? 2 : safeDuration <= 60 ? 5 : 10;
+  const ticks: number[] = [];
+  for (let s = tickStep; s < safeDuration; s += tickStep) {
+    ticks.push(s);
+  }
 
   return (
     <div
@@ -223,11 +362,20 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             <span className="font-mono-nums text-slate-200">{formatClock(config.timeOfDay)}</span>
             <span aria-hidden="true">·</span>
             <span className="capitalize">{config.weather}</span>
-            {isBusyRecording && (
+            {(isAnimRecording || isAnimRecordPaused) && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono-nums text-rose-400 font-medium">
-                  {recordingStatus === 'paused' ? 'Paused ' : 'Rec '}
+                  {isAnimRecordPaused ? 'Anim Paused ' : 'Anim Rec '}
+                  {timeline.currentTime.toFixed(1)}s
+                </span>
+              </>
+            )}
+            {isExporting && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-nums text-amber-300 font-medium">
+                  {recordingStatus === 'paused' ? 'Export Paused ' : 'Exporting '}
                   {formatDuration(recordingSeconds)}
                 </span>
               </>
@@ -954,181 +1102,459 @@ export const ControlDock: React.FC<ControlDockProps> = ({
               </div>
             </div>
           )}
+        </div>
 
-          {tab === 'record' && (
-            <div className="flex flex-col gap-3">
-              {/* Capture Controls Row */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  {recordingStatus === 'idle' ? (
+        {/* Always-Visible Bottom Recording & Timeline Sub-Panel */}
+        <div className="border-t border-white/10 bg-black/25 px-4 py-2.5 flex flex-col gap-2">
+          {/* Row 1: Animation Recording (Pause/Resume/Stop), Preview Playback & Export MP4 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Left: Animation Recording + Playback */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {!isAnimRecording && !isAnimRecordPaused ? (
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={onStartAnimRecording}
+                  title="Record character, car, and camera animation (R)"
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Circle className="w-2.5 h-2.5 fill-current" />
+                  <span>Start Recording</span>
+                </button>
+              ) : (
+                <>
+                  {isAnimRecording ? (
                     <button
                       type="button"
-                      onClick={onStartRecording}
-                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                      onClick={onPauseAnimRecording}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/14 hover:bg-white/22 text-white text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <Circle className="w-3 h-3 fill-current" />
-                      <span>Start Recording</span>
+                      <Pause className="w-3 h-3" />
+                      <span>Pause</span>
                     </button>
                   ) : (
-                    <>
-                      {recordingStatus === 'recording' ? (
-                        <button
-                          type="button"
-                          onClick={onPauseRecording}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/14 hover:bg-white/22 text-white text-xs font-medium cursor-pointer whitespace-nowrap"
-                        >
-                          <Pause className="w-3.5 h-3.5" />
-                          <span>Pause</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={onResumeRecording}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                        >
-                          <Play className="w-3.5 h-3.5" />
-                          <span>Resume</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={onStopRecording}
-                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
-                      >
-                        <Square className="w-3 h-3 fill-current" />
-                        <span>Stop & Save</span>
-                      </button>
-                      <span className="font-mono-nums text-xs text-slate-100 ml-1">
-                        {formatDuration(recordingSeconds)}
-                      </span>
-                    </>
+                    <button
+                      type="button"
+                      onClick={onResumeAnimRecording}
+                      title="Resume recording from current timeline position"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>Resume</span>
+                    </button>
                   )}
-
                   <button
                     type="button"
-                    onClick={onSnapshot}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/8 hover:bg-white/15 text-slate-100 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
+                    onClick={onStopAnimRecording}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>Snapshot PNG</span>
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <span>Stop</span>
                   </button>
-                </div>
+                </>
+              )}
 
-                {/* Quality / FPS / Audio Settings */}
-                <div className="flex items-center gap-3 flex-wrap">
-                  <div className="flex items-center gap-1">
-                    <span className="text-[11px] text-slate-400 mr-1">FPS</span>
-                    {([30, 60] as const).map((fps) => (
-                      <button
-                        key={fps}
-                        type="button"
-                        disabled={isBusyRecording}
-                        onClick={() =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            recording: { ...prev.recording, fps },
-                          }))
-                        }
-                        className={`px-2 py-1 rounded text-[11px] font-mono-nums cursor-pointer disabled:opacity-40 ${
-                          config.recording.fps === fps
-                            ? 'bg-white/18 text-white'
-                            : 'text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        {fps}
-                      </button>
-                    ))}
-                  </div>
+              <span className="h-4 w-px bg-white/12 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
 
-                  <div className="flex items-center gap-1">
-                    <span className="text-[11px] text-slate-400 mr-1">Quality</span>
-                    {(['standard', 'high', 'cinema'] as RecordingQuality[]).map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        disabled={isBusyRecording}
-                        onClick={() =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            recording: { ...prev.recording, quality: q },
-                          }))
-                        }
-                        className={`px-2 py-1 rounded text-[11px] capitalize cursor-pointer disabled:opacity-40 ${
-                          config.recording.quality === q
-                            ? 'bg-white/18 text-white'
-                            : 'text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
+              <button
+                type="button"
+                disabled={isBusyExportOrRecord}
+                onClick={() => onSeekTimeline(timeline.trimStart)}
+                title="Jump to start trim"
+                aria-label="Jump to start trim"
+                className="flex items-center justify-center p-1.5 rounded-md bg-white/8 hover:bg-white/15 disabled:opacity-35 disabled:cursor-not-allowed text-slate-200 cursor-pointer shrink-0"
+              >
+                <SkipBack className="w-3 h-3" />
+              </button>
 
+              {isAnimPlaying ? (
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={onPauseTimeline}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/16 hover:bg-white/24 disabled:opacity-35 text-white text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Pause className="w-3 h-3" />
+                  <span>Pause</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!timeline.hasAnimation || isBusyExportOrRecord}
+                  onClick={onPlayTimeline}
+                  title="Preview trimmed animation"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/8 hover:bg-white/16 disabled:opacity-35 disabled:cursor-not-allowed text-slate-100 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>Play</span>
+                </button>
+              )}
+
+              {timeline.hasAnimation && (
+                <button
+                  type="button"
+                  disabled={isBusyExportOrRecord}
+                  onClick={onClearAnimation}
+                  title="Clear recorded animation"
+                  aria-label="Clear recorded animation"
+                  className="flex items-center justify-center p-1.5 rounded-md bg-white/6 hover:bg-rose-500/25 hover:text-rose-300 disabled:opacity-35 disabled:cursor-not-allowed text-slate-400 cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {/* Right: Compact Export Settings + Export MP4 */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="hidden md:flex items-center gap-0.5">
+                {([30, 60] as const).map((fps) => (
                   <button
+                    key={fps}
                     type="button"
-                    disabled={isBusyRecording}
+                    disabled={isExporting}
                     onClick={() =>
                       onChangeConfig((prev) => ({
                         ...prev,
-                        ambientAudio: !prev.ambientAudio,
-                        recording: { ...prev.recording, includeAudio: !prev.ambientAudio },
+                        recording: { ...prev.recording, fps },
                       }))
                     }
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-40 ${
-                      config.ambientAudio
-                        ? 'bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/50'
-                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono-nums cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                      config.recording.fps === fps
+                        ? 'bg-white/18 text-white'
+                        : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
                     }`}
                   >
-                    {config.ambientAudio ? (
-                      <Volume2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <VolumeX className="w-3.5 h-3.5" />
-                    )}
-                    <span>Audio</span>
+                    {fps}
                   </button>
-                </div>
+                ))}
               </div>
 
-              {/* Error or Latest Clip Bar */}
-              {recordingError && (
-                <p className="text-xs text-rose-400">{recordingError}</p>
-              )}
+              <div className="hidden lg:flex items-center gap-0.5">
+                {(['standard', 'high', 'cinema'] as RecordingQuality[]).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        recording: { ...prev.recording, quality: q },
+                      }))
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] capitalize cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                      config.recording.quality === q
+                        ? 'bg-white/18 text-white'
+                        : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
+                    }`}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
 
-              {lastClip && !recordingError && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <span className="text-slate-100 font-medium truncate max-w-[260px]">
-                      {lastClip.filename}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-nums">{formatDuration(lastClip.durationSec)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-nums">
-                      {(lastClip.sizeBytes / (1024 * 1024)).toFixed(2)} MB
-                    </span>
-                  </div>
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    ambientAudio: !prev.ambientAudio,
+                    recording: { ...prev.recording, includeAudio: !prev.ambientAudio },
+                  }))
+                }
+                title={config.ambientAudio ? 'Ambient Audio On' : 'Ambient Audio Off'}
+                aria-label="Toggle ambient audio"
+                className={`flex items-center justify-center p-1.5 rounded-md cursor-pointer disabled:opacity-40 shrink-0 ${
+                  config.ambientAudio
+                    ? 'bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/50'
+                    : 'bg-white/6 text-slate-300 hover:bg-white/12 hover:text-white'
+                }`}
+              >
+                {config.ambientAudio ? (
+                  <Volume2 className="w-3.5 h-3.5" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5" />
+                )}
+              </button>
 
-                  <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onSnapshot}
+                title="Save PNG Snapshot"
+                aria-label="Save PNG Snapshot"
+                className="flex items-center justify-center p-1.5 rounded-md bg-white/6 hover:bg-white/14 text-slate-200 cursor-pointer shrink-0"
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </button>
+
+              {!isExporting ? (
+                <button
+                  type="button"
+                  disabled={isAnimRecording}
+                  onClick={onExportMp4}
+                  title="Export trimmed timeline as MP4"
+                  className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Export MP4</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-1">
+                  {recordingStatus === 'recording' ? (
                     <button
                       type="button"
-                      onClick={() => onPreviewClip(lastClip)}
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-white/10 hover:bg-white/18 text-slate-100 cursor-pointer whitespace-nowrap"
+                      onClick={onPauseExport}
+                      aria-label="Pause export"
+                      className="flex items-center justify-center p-1.5 rounded-md bg-white/14 hover:bg-white/22 text-white cursor-pointer shrink-0"
+                    >
+                      <Pause className="w-3 h-3" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onResumeExport}
+                      aria-label="Resume export"
+                      className="flex items-center justify-center p-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer shrink-0"
                     >
                       <Play className="w-3 h-3" />
-                      <span>Preview</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onDownloadClip(lastClip)}
-                      className="flex items-center gap-1.5 px-3 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download Video</span>
-                    </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onStopExport}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <span className="font-mono-nums">{formatDuration(recordingSeconds)}</span>
+                  </button>
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Row 2: Interactive Scrubber Timeline with Start/End Trim Handles & Editable End Time */}
+          <div className="flex items-center gap-2">
+            {/* Current Time Readout */}
+            <span
+              className="font-mono-nums text-[11px] text-slate-100 w-10 text-right shrink-0"
+              title="Current playhead time"
+            >
+              {timeline.currentTime.toFixed(1)}s
+            </span>
+
+            {/* Start Trim Input */}
+            <label className="hidden sm:flex items-center gap-1 text-[10px] text-slate-400 shrink-0">
+              <span>In</span>
+              <input
+                type="number"
+                min={0}
+                max={Math.max(0, timeline.trimEnd - 0.5)}
+                step={0.1}
+                disabled={isExporting}
+                value={trimStartDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setTrimStartDraft(raw);
+                  const val = parseFloat(raw);
+                  if (Number.isFinite(val) && val >= 0 && val <= timeline.trimEnd - 0.5) {
+                    onSetTimelineTrim(val, timeline.trimEnd);
+                  }
+                }}
+                onBlur={commitTrimStart}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                }}
+                aria-label="Trim start time in seconds"
+                className="w-11 px-1 py-0.5 rounded bg-white/8 border border-white/12 text-[11px] font-mono-nums text-slate-100 text-center focus:outline-none focus:ring-1 focus:ring-amber-400 disabled:opacity-40"
+              />
+            </label>
+
+            {/* Timeline Bar */}
+            <div
+              ref={timelineBarRef}
+              onPointerDown={handleTrackPointerDown}
+              onPointerMove={handleTrackPointerMove}
+              onPointerUp={handleTrackPointerUp}
+              onPointerCancel={handleTrackPointerUp}
+              role="slider"
+              aria-label="Animation timeline"
+              aria-valuemin={0}
+              aria-valuemax={safeDuration}
+              aria-valuenow={Number(timeline.currentTime.toFixed(1))}
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (isExporting) return;
+                if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  onSeekTimeline(timeline.currentTime - 0.2);
+                } else if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  onSeekTimeline(timeline.currentTime + 0.2);
+                }
+              }}
+              className="relative flex-1 h-6 rounded-md bg-white/8 border border-white/12 select-none touch-none cursor-pointer overflow-visible"
+            >
+              {/* Recorded Range Fill */}
+              {timeline.recordedDuration > 0 && (
+                <div
+                  className="absolute inset-y-0 left-0 bg-amber-500/30 rounded-l-[5px] pointer-events-none"
+                  style={{ width: pct(timeline.recordedDuration) }}
+                />
+              )}
+
+              {/* Subtle Second Ticks */}
+              {ticks.map((s) => (
+                <div
+                  key={s}
+                  className="absolute bottom-0 w-px h-1.5 bg-white/18 pointer-events-none"
+                  style={{ left: pct(s) }}
+                />
+              ))}
+
+              {/* Trimmed-Out Left Overlay */}
+              <div
+                className="absolute inset-y-0 left-0 bg-black/55 rounded-l-[5px] pointer-events-none"
+                style={{ width: pct(timeline.trimStart) }}
+              />
+
+              {/* Trimmed-Out Right Overlay */}
+              <div
+                className="absolute inset-y-0 right-0 bg-black/55 rounded-r-[5px] pointer-events-none"
+                style={{ left: pct(timeline.trimEnd) }}
+              />
+
+              {/* Active Trim Span Top/Bottom Hairlines */}
+              <div
+                className="absolute inset-y-0 border-y border-amber-400/60 pointer-events-none"
+                style={{
+                  left: pct(timeline.trimStart),
+                  right: `${Math.max(0, 100 - (timeline.trimEnd / safeDuration) * 100)}%`,
+                }}
+              />
+
+              {/* Left Trim Bracket Handle */}
+              <div
+                data-handle="trimStart"
+                title={`Trim start: ${timeline.trimStart.toFixed(1)}s`}
+                className="absolute inset-y-0 w-2 -ml-1 bg-amber-400 hover:bg-amber-300 rounded-l cursor-ew-resize z-10 flex items-center justify-center"
+                style={{ left: pct(timeline.trimStart) }}
+              >
+                <span className="w-px h-2.5 bg-slate-950/70" />
+              </div>
+
+              {/* Right Trim Bracket Handle */}
+              <div
+                data-handle="trimEnd"
+                title={`Trim end: ${timeline.trimEnd.toFixed(1)}s`}
+                className="absolute inset-y-0 w-2 -ml-1 bg-amber-400 hover:bg-amber-300 rounded-r cursor-ew-resize z-10 flex items-center justify-center"
+                style={{ left: pct(timeline.trimEnd) }}
+              >
+                <span className="w-px h-2.5 bg-slate-950/70" />
+              </div>
+
+              {/* Playhead Needle */}
+              <div
+                data-handle="playhead"
+                className="absolute -top-0.5 -bottom-0.5 w-0.5 -ml-px bg-white shadow-[0_0_4px_rgba(0,0,0,0.9)] z-20 cursor-ew-resize pointer-events-none"
+                style={{ left: pct(timeline.currentTime) }}
+              >
+                <span className="block w-2 h-2 -ml-[3px] -mt-0.5 rounded-full bg-white ring-1 ring-slate-900" />
+              </div>
+            </div>
+
+            {/* End Trim Input */}
+            <label className="hidden sm:flex items-center gap-1 text-[10px] text-slate-400 shrink-0">
+              <span>Out</span>
+              <input
+                type="number"
+                min={timeline.trimStart + 0.5}
+                max={safeDuration}
+                step={0.1}
+                disabled={isExporting}
+                value={trimEndDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setTrimEndDraft(raw);
+                  const val = parseFloat(raw);
+                  if (Number.isFinite(val) && val >= timeline.trimStart + 0.5 && val <= safeDuration) {
+                    onSetTimelineTrim(timeline.trimStart, val);
+                  }
+                }}
+                onBlur={commitTrimEnd}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                }}
+                aria-label="Trim end time in seconds"
+                className="w-11 px-1 py-0.5 rounded bg-white/8 border border-white/12 text-[11px] font-mono-nums text-slate-100 text-center focus:outline-none focus:ring-1 focus:ring-amber-400 disabled:opacity-40"
+              />
+            </label>
+
+            {/* Editable Timeline Total End Time in Seconds */}
+            <label
+              className="flex items-center gap-1 text-[10px] text-slate-300 shrink-0"
+              title="Set total timeline end time in seconds (2–120)"
+            >
+              <span className="hidden md:inline text-slate-400">End</span>
+              <input
+                type="number"
+                min={2}
+                max={120}
+                step={1}
+                disabled={isExporting || isAnimRecording}
+                value={durationDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setDurationDraft(raw);
+                  const val = parseFloat(raw);
+                  if (Number.isFinite(val) && val >= 2 && val <= 120) {
+                    onSetTimelineDuration(val);
+                  }
+                }}
+                onBlur={commitDuration}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                }}
+                aria-label="Total timeline end time in seconds"
+                className="w-12 px-1 py-0.5 rounded bg-white/10 border border-white/18 text-[11px] font-mono-nums text-white text-center focus:outline-none focus:ring-1 focus:ring-amber-400 disabled:opacity-40"
+              />
+              <span className="text-slate-400">s</span>
+            </label>
+          </div>
+
+          {/* Row 3: Compact Error or Latest Exported Clip Strip */}
+          {recordingError && <p className="text-[11px] text-rose-400">{recordingError}</p>}
+
+          {lastClip && !recordingError && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/8 text-[11px]">
+              <div className="flex items-center gap-1.5 text-slate-300 min-w-0">
+                <span className="text-slate-100 font-medium truncate max-w-[240px]">
+                  {lastClip.filename}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-nums shrink-0">{formatDuration(lastClip.durationSec)}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-nums shrink-0">
+                  {(lastClip.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onPreviewClip(lastClip)}
+                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-white/18 text-slate-100 cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="w-2.5 h-2.5" />
+                  <span>Preview</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDownloadClip(lastClip)}
+                  className="flex items-center gap-1 px-2.5 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-2.5 h-2.5" />
+                  <span>Download MP4</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

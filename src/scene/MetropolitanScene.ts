@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  AnimationStatus,
   CameraPresetId,
   PlayerHudState,
   PlayerMode,
@@ -11,6 +12,7 @@ import {
   RecordingStatus,
   SceneConfig,
   SceneMode,
+  TimelineState,
 } from '../types/scene';
 import { StreetAmbientAudio } from './audio';
 import {
@@ -118,10 +120,41 @@ function groundHeightAt(x: number): number {
   return Math.abs(x) > 7.45 ? 0.16 : 0.0;
 }
 
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+interface AnimationKeyframe {
+  t: number;
+  sceneMode: SceneMode;
+  playerMode: PlayerMode;
+  charPos: [number, number, number];
+  charRotY: number;
+  charWalkSpeed: number;
+  charSeated: boolean;
+  charSteerInput: number;
+  charAnimTime: number;
+  carPos: [number, number, number];
+  carRotY: number;
+  carSteerAngle: number;
+  carWheelSpin: number;
+  carBraking: boolean;
+  leftDoorAmount: number;
+  rightDoorAmount: number;
+  cafeDoorAmount: number;
+  camPos: [number, number, number];
+  camTarget: [number, number, number];
+  camFov: number;
+}
+
 export interface EngineCallbacks {
   onTimeTick?: (hour: number) => void;
   onRecordingTick?: (elapsedSec: number) => void;
   onRecordingStatus?: (status: RecordingStatus) => void;
+  onRecordingComplete?: (clip: RecordedClipInfo | null) => void;
+  onTimelineTick?: (state: TimelineState) => void;
   onPlayerHud?: (state: PlayerHudState) => void;
   onContextLost?: (lost: boolean) => void;
   onOrbitCancelled?: () => void;
@@ -172,8 +205,24 @@ export class MetropolitanScene {
   private charWalkSpeed = 0;
   private carSpeed = 0; // signed m/s (+forward, -reverse)
   private carSteerAngle = 0;
+  private carWheelSpin = 0;
+  private carIsBraking = false;
   private nearCar = true;
   private virtualInput = { forward: 0, turn: 0 };
+
+  // Animation-Only Recording & Timeline State
+  private keyframes: AnimationKeyframe[] = [];
+  private timelineStatus: AnimationStatus = 'idle';
+  private timelineTime = 0;
+  private timelineDuration = 10;
+  private trimStart = 0;
+  private trimEnd = 10;
+  private timelineRecordedDuration = 0;
+  private isExportingTimeline = false;
+  private lastTimelineEmitTime = 0;
+  private lastSampleTime = -1;
+  private freeOverrideChar = false;
+  private freeOverrideCam = false;
 
   // Camera & Follow State
   private activePreset: CameraPresetId = 'hero';
@@ -383,6 +432,9 @@ export class MetropolitanScene {
   }
 
   private switchToCustomAngle() {
+    if (!this.isExportingTimeline && (this.timelineStatus === 'paused' || this.timelineStatus === 'record_paused')) {
+      this.freeOverrideCam = true;
+    }
     this.presetTransitionAlpha = 0;
     this.userOrbitedSincePreset = true;
     this.orbitProgressRad = 0;
@@ -426,6 +478,9 @@ export class MetropolitanScene {
   };
 
   private handleWheel = () => {
+    if (!this.isExportingTimeline && (this.timelineStatus === 'paused' || this.timelineStatus === 'record_paused')) {
+      this.freeOverrideCam = true;
+    }
     this.switchToCustomAngle();
     this.orbitSettleTimer = 0.28;
   };
@@ -446,10 +501,26 @@ export class MetropolitanScene {
 
     if (e.code === 'Space') {
       e.preventDefault();
-      if (!e.repeat) {
+      if (!e.repeat && !this.isExportingTimeline && this.timelineStatus !== 'playing') {
+        this.unlockLiveCharOverride();
         this.triggerInteract();
       }
       return;
+    }
+
+    if (
+      !this.isExportingTimeline &&
+      this.timelineStatus !== 'playing' &&
+      (e.code === 'KeyW' ||
+        e.code === 'KeyA' ||
+        e.code === 'KeyS' ||
+        e.code === 'KeyD' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight')
+    ) {
+      this.unlockLiveCharOverride();
     }
 
     this.keys.add(e.code);
@@ -495,12 +566,22 @@ export class MetropolitanScene {
     }
   };
 
+  private unlockLiveCharOverride() {
+    if (!this.isExportingTimeline && (this.timelineStatus === 'paused' || this.timelineStatus === 'record_paused')) {
+      this.freeOverrideChar = true;
+    }
+  }
+
   public setVirtualInput(input: { forward: number; turn: number }) {
+    if (input.forward !== 0 || input.turn !== 0) {
+      this.unlockLiveCharOverride();
+    }
     this.virtualInput.forward = input.forward;
     this.virtualInput.turn = input.turn;
   }
 
   public triggerInteract() {
+    this.unlockLiveCharOverride();
     if (this.playerMode === 'walking') {
       // Check Café Lumière entrance door first if character is close to it
       const doorDist = this.heroChar.group.position.distanceTo(this.cafeInterior.doorWorldPos);
@@ -518,6 +599,7 @@ export class MetropolitanScene {
   }
 
   public toggleCafeDoor() {
+    this.unlockLiveCharOverride();
     this.cafeDoorTargetOpen = !this.cafeDoorTargetOpen;
     this.emitHud(true);
   }
@@ -575,6 +657,7 @@ export class MetropolitanScene {
   }
 
   public toggleDoor(side?: 'left' | 'right') {
+    this.unlockLiveCharOverride();
     const targetSide = side ?? this.pickNearestDoorSide();
     this.activeDoorSide = targetSide;
     if (targetSide === 'left') {
@@ -660,6 +743,9 @@ export class MetropolitanScene {
   }
 
   public setCameraPreset(preset: CameraPresetId) {
+    if (!this.isExportingTimeline && (this.timelineStatus === 'paused' || this.timelineStatus === 'record_paused')) {
+      this.freeOverrideCam = true;
+    }
     this.activePreset = preset;
     this.userOrbitedSincePreset = false;
     this.presetTransitionAlpha = 1.0;
@@ -710,6 +796,17 @@ export class MetropolitanScene {
       return false;
     }
 
+    const isTimelineExport = this.keyframes.length > 0;
+    this.isExportingTimeline = isTimelineExport;
+    if (isTimelineExport) {
+      this.freeOverrideChar = false;
+      this.freeOverrideCam = false;
+      this.timelineTime = this.trimStart;
+      this.timelineStatus = 'playing';
+      this.applyTimelineFrame(this.trimStart, 0.016, true, true);
+      this.emitTimeline(true);
+    }
+
     const stream = canvas.captureStream(settings.fps);
     if (settings.includeAudio) {
       if (!this.config.ambientAudio) {
@@ -758,16 +855,29 @@ export class MetropolitanScene {
         this.recordStream = null;
       }
 
+      const wasTimelineExport = this.isExportingTimeline;
+      this.isExportingTimeline = false;
+      if (wasTimelineExport && this.keyframes.length > 0) {
+        this.timelineStatus = 'paused';
+        this.timelineTime = Math.min(this.timelineTime, this.trimEnd);
+        this.emitTimeline(true);
+      }
+
       this.recorder = null;
       this.recordStatus = 'idle';
       this.clearRecordTimer();
       this.callbacks.onRecordingStatus?.('idle');
       this.callbacks.onRecordingTick?.(0);
 
+      const clip =
+        blob.size > 0 ? { url, filename, mimeType, durationSec, sizeBytes: blob.size } : null;
+
       if (this.stopResolver) {
         const resolve = this.stopResolver;
         this.stopResolver = null;
-        resolve(blob.size > 0 ? { url, filename, mimeType, durationSec, sizeBytes: blob.size } : null);
+        resolve(clip);
+      } else {
+        this.callbacks.onRecordingComplete?.(clip);
       }
     };
 
@@ -781,11 +891,324 @@ export class MetropolitanScene {
     return true;
   }
 
+  public startAnimationRecording() {
+    if (this.recordStatus !== 'idle') return;
+    const startAt =
+      this.timelineTime >= this.timelineDuration - 0.05 ? 0 : this.timelineTime;
+    this.timelineTime = startAt;
+    // Preserve earlier keyframes if starting mid-timeline; start fresh at 0
+    this.keyframes = startAt <= 0.01 ? [] : this.keyframes.filter((k) => k.t < startAt - 0.001);
+    this.lastSampleTime = -1;
+    this.freeOverrideChar = false;
+    this.freeOverrideCam = false;
+    this.timelineStatus = 'recording';
+    this.recordKeyframe(startAt);
+    this.timelineRecordedDuration =
+      this.keyframes.length > 0 ? this.keyframes[this.keyframes.length - 1].t : 0;
+    this.emitTimeline(true);
+  }
+
+  public pauseAnimationRecording() {
+    if (this.timelineStatus !== 'recording') return;
+    this.timelineRecordedDuration =
+      this.keyframes.length > 0 ? this.keyframes[this.keyframes.length - 1].t : 0;
+    this.timelineStatus = 'record_paused';
+    this.emitTimeline(true);
+  }
+
+  public resumeAnimationRecording() {
+    if (this.recordStatus !== 'idle') return;
+    // Always resume recording from wherever the timeline playhead currently sits!
+    const startAt = THREE.MathUtils.clamp(
+      this.timelineTime,
+      0,
+      Math.max(0, this.timelineDuration - 0.05)
+    );
+    this.timelineTime = startAt;
+    this.keyframes = startAt <= 0.01 ? [] : this.keyframes.filter((k) => k.t < startAt - 0.001);
+    this.lastSampleTime = -1;
+    this.freeOverrideChar = false;
+    this.freeOverrideCam = false;
+    this.timelineStatus = 'recording';
+    this.recordKeyframe(startAt);
+    this.timelineRecordedDuration =
+      this.keyframes.length > 0 ? this.keyframes[this.keyframes.length - 1].t : 0;
+    this.emitTimeline(true);
+  }
+
+  public stopAnimationRecording() {
+    if (this.timelineStatus !== 'recording' && this.timelineStatus !== 'record_paused') return;
+    this.recordKeyframe(this.timelineTime);
+    this.timelineRecordedDuration =
+      this.keyframes.length > 0 ? this.keyframes[this.keyframes.length - 1].t : 0;
+    this.freeOverrideChar = false;
+    this.freeOverrideCam = false;
+    const hasAny = this.keyframes.length > 0;
+    this.timelineStatus = hasAny ? 'paused' : 'idle';
+    if (hasAny) {
+      this.timelineTime = this.trimStart;
+      this.applyTimelineFrame(this.trimStart, 0.016, true, true);
+    }
+    this.emitTimeline(true);
+  }
+
+  public playTimeline() {
+    if (this.keyframes.length === 0) return;
+    this.freeOverrideChar = false;
+    this.freeOverrideCam = false;
+    if (this.timelineTime < this.trimStart || this.timelineTime >= this.trimEnd - 0.02) {
+      this.timelineTime = this.trimStart;
+    }
+    this.timelineStatus = 'playing';
+    this.emitTimeline(true);
+  }
+
+  public pauseTimeline() {
+    if (this.timelineStatus === 'playing') {
+      this.timelineStatus = 'paused';
+      this.emitTimeline(true);
+    }
+  }
+
+  public seekTimeline(timeSec: number) {
+    const clamped = THREE.MathUtils.clamp(timeSec, 0, this.timelineDuration);
+    this.timelineTime = clamped;
+    this.freeOverrideChar = false;
+    this.freeOverrideCam = false;
+    if (this.timelineStatus === 'recording') {
+      // Moving the timeline manually while recording pauses so Resume starts right from here!
+      this.timelineStatus = 'record_paused';
+    } else if (this.timelineStatus === 'idle' && this.keyframes.length > 0) {
+      this.timelineStatus = 'paused';
+    }
+    if (this.keyframes.length > 0) {
+      this.applyTimelineFrame(clamped, 0.016, true, true);
+    }
+    this.emitTimeline(true);
+  }
+
+  public setTimelineDuration(seconds: number) {
+    const prevDuration = this.timelineDuration;
+    const clamped = THREE.MathUtils.clamp(Math.round(seconds * 10) / 10, 2, 120);
+    this.timelineDuration = clamped;
+    if (Math.abs(this.trimEnd - prevDuration) < 0.05 || this.trimEnd > clamped) {
+      this.trimEnd = clamped;
+    }
+    this.trimStart = THREE.MathUtils.clamp(this.trimStart, 0, Math.max(0, this.trimEnd - 0.5));
+    if (this.timelineTime > clamped) {
+      this.timelineTime = clamped;
+      if (this.keyframes.length > 0) {
+        this.applyTimelineFrame(clamped, 0.016, true, true);
+      }
+    }
+    this.emitTimeline(true);
+  }
+
+  public setTimelineTrim(startSec: number, endSec: number) {
+    const safeStart = THREE.MathUtils.clamp(
+      Math.round(startSec * 10) / 10,
+      0,
+      this.timelineDuration - 0.5
+    );
+    const safeEnd = THREE.MathUtils.clamp(
+      Math.round(endSec * 10) / 10,
+      safeStart + 0.5,
+      this.timelineDuration
+    );
+    this.trimStart = safeStart;
+    this.trimEnd = safeEnd;
+    if (this.timelineTime < safeStart) {
+      this.timelineTime = safeStart;
+      if (this.keyframes.length > 0) {
+        this.applyTimelineFrame(safeStart, 0.016, true, true);
+      }
+    } else if (this.timelineTime > safeEnd) {
+      this.timelineTime = safeEnd;
+      if (this.keyframes.length > 0) {
+        this.applyTimelineFrame(safeEnd, 0.016, true, true);
+      }
+    }
+    this.emitTimeline(true);
+  }
+
+  public clearAnimation() {
+    if (this.isExportingTimeline) return;
+    this.keyframes = [];
+    this.timelineStatus = 'idle';
+    this.timelineTime = 0;
+    this.timelineRecordedDuration = 0;
+    this.lastSampleTime = -1;
+    this.freeOverrideChar = false;
+    this.freeOverrideCam = false;
+    this.trimStart = 0;
+    this.trimEnd = this.timelineDuration;
+    this.getActiveSubjectPosition(this.lastFollowPos);
+    this.captureCustomAngle();
+    this.emitTimeline(true);
+  }
+
+  private emitTimeline(force: boolean) {
+    const now = performance.now();
+    if (!force && now - this.lastTimelineEmitTime < 65) return;
+    this.lastTimelineEmitTime = now;
+    this.callbacks.onTimelineTick?.({
+      status: this.timelineStatus,
+      currentTime: this.timelineTime,
+      duration: this.timelineDuration,
+      recordedDuration: this.timelineRecordedDuration,
+      trimStart: this.trimStart,
+      trimEnd: this.trimEnd,
+      hasAnimation: this.keyframes.length > 0,
+    });
+  }
+
+  private recordKeyframe(t: number) {
+    if (this.lastSampleTime >= 0 && t - this.lastSampleTime < 0.016 && t < this.timelineDuration) {
+      return;
+    }
+    this.lastSampleTime = t;
+    const isSeated =
+      this.playerMode === 'driving' ||
+      (this.playerMode === 'entering' && this.transitionTimer > 0.6) ||
+      (this.playerMode === 'exiting' && this.transitionTimer < 0.6);
+
+    const cp = this.heroChar.group.position;
+    const vp = this.heroCar.group.position;
+    const camP = this.camera.position;
+    const camT = this.controls.target;
+
+    this.keyframes.push({
+      t,
+      sceneMode: this.sceneMode,
+      playerMode: this.playerMode,
+      charPos: [cp.x, cp.y, cp.z],
+      charRotY: this.heroChar.group.rotation.y,
+      charWalkSpeed: this.charWalkSpeed,
+      charSeated: isSeated,
+      charSteerInput: this.carSteerAngle / 0.42,
+      charAnimTime: this.elapsed,
+      carPos: [vp.x, vp.y, vp.z],
+      carRotY: this.heroCar.group.rotation.y,
+      carSteerAngle: this.carSteerAngle,
+      carWheelSpin: this.carWheelSpin,
+      carBraking: this.carIsBraking,
+      leftDoorAmount: this.leftDoorAmount,
+      rightDoorAmount: this.rightDoorAmount,
+      cafeDoorAmount: this.cafeDoorAmount,
+      camPos: [camP.x, camP.y, camP.z],
+      camTarget: [camT.x, camT.y, camT.z],
+      camFov: this.camera.fov,
+    });
+  }
+
+  private applyTimelineFrame(timeSec: number, dt: number, applyChar: boolean, applyCam: boolean) {
+    const frames = this.keyframes;
+    if (frames.length === 0) return;
+
+    let a = frames[0];
+    let b = frames[0];
+    let alpha = 0;
+
+    if (timeSec <= frames[0].t) {
+      a = b = frames[0];
+    } else if (timeSec >= frames[frames.length - 1].t) {
+      a = b = frames[frames.length - 1];
+    } else {
+      let lo = 0;
+      let hi = frames.length - 1;
+      while (lo + 1 < hi) {
+        const mid = (lo + hi) >> 1;
+        if (frames[mid].t <= timeSec) lo = mid;
+        else hi = mid;
+      }
+      a = frames[lo];
+      b = frames[hi];
+      const span = b.t - a.t;
+      alpha = span > 1e-5 ? (timeSec - a.t) / span : 0;
+    }
+
+    const lerp = THREE.MathUtils.lerp;
+
+    if (applyChar) {
+      if (a.sceneMode !== this.sceneMode) {
+        this.sceneMode = a.sceneMode;
+        this.emitHud(true);
+      }
+      this.playerMode = a.playerMode;
+
+      this.heroChar.group.position.set(
+        lerp(a.charPos[0], b.charPos[0], alpha),
+        lerp(a.charPos[1], b.charPos[1], alpha),
+        lerp(a.charPos[2], b.charPos[2], alpha)
+      );
+      this.heroChar.group.rotation.y = lerpAngle(a.charRotY, b.charRotY, alpha);
+      this.charWalkSpeed = lerp(a.charWalkSpeed, b.charWalkSpeed, alpha);
+
+      this.heroCar.group.position.set(
+        lerp(a.carPos[0], b.carPos[0], alpha),
+        lerp(a.carPos[1], b.carPos[1], alpha),
+        lerp(a.carPos[2], b.carPos[2], alpha)
+      );
+      this.heroCar.group.rotation.y = lerpAngle(a.carRotY, b.carRotY, alpha);
+      this.carSteerAngle = lerp(a.carSteerAngle, b.carSteerAngle, alpha);
+      const wheelSpin = lerp(a.carWheelSpin, b.carWheelSpin, alpha);
+      this.heroCar.setWheelKinematics(this.carSteerAngle, wheelSpin - this.carWheelSpin);
+      this.carWheelSpin = wheelSpin;
+      this.carIsBraking = a.carBraking;
+      this.heroCar.setBraking(a.carBraking);
+
+      this.leftDoorAmount = lerp(a.leftDoorAmount, b.leftDoorAmount, alpha);
+      this.rightDoorAmount = lerp(a.rightDoorAmount, b.rightDoorAmount, alpha);
+      this.cafeDoorAmount = lerp(a.cafeDoorAmount, b.cafeDoorAmount, alpha);
+      this.heroCar.setDoorOpen('left', this.leftDoorAmount);
+      this.heroCar.setDoorOpen('right', this.rightDoorAmount);
+      this.cafeInterior.door.setOpen(this.cafeDoorAmount);
+
+      const effectiveWeather =
+        this.heroChar.group.position.x < CAFE_WORLD_ORIGIN.x - 0.1
+          ? 'clear'
+          : this.config.weather;
+      const animTime = lerp(a.charAnimTime, b.charAnimTime, alpha);
+      this.heroChar.update(dt, animTime, effectiveWeather, {
+        walkSpeed: this.charWalkSpeed,
+        seated: a.charSeated,
+        steerInput: lerp(a.charSteerInput, b.charSteerInput, alpha),
+      });
+
+      this.getActiveSubjectPosition(this.lastFollowPos);
+      this.emitHud(false);
+    }
+
+    if (applyCam) {
+      this.camera.position.set(
+        lerp(a.camPos[0], b.camPos[0], alpha),
+        lerp(a.camPos[1], b.camPos[1], alpha),
+        lerp(a.camPos[2], b.camPos[2], alpha)
+      );
+      this.controls.target.set(
+        lerp(a.camTarget[0], b.camTarget[0], alpha),
+        lerp(a.camTarget[1], b.camTarget[1], alpha),
+        lerp(a.camTarget[2], b.camTarget[2], alpha)
+      );
+      const fov = lerp(a.camFov, b.camFov, alpha);
+      if (Math.abs(this.camera.fov - fov) > 0.05) {
+        this.camera.fov = fov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.lookAt(this.controls.target);
+      this.captureCustomAngle();
+    }
+  }
+
   public pauseRecording() {
     if (this.recorder && this.recordStatus === 'recording' && this.recorder.state === 'recording') {
       this.recorder.pause();
       this.recordAccumulatedMs += performance.now() - this.recordStartMs;
       this.recordStatus = 'paused';
+      if (this.isExportingTimeline && this.timelineStatus === 'playing') {
+        this.timelineStatus = 'paused';
+        this.emitTimeline(true);
+      }
       this.callbacks.onRecordingStatus?.('paused');
     }
   }
@@ -795,6 +1218,10 @@ export class MetropolitanScene {
       this.recorder.resume();
       this.recordStartMs = performance.now();
       this.recordStatus = 'recording';
+      if (this.isExportingTimeline && this.timelineStatus === 'paused') {
+        this.timelineStatus = 'playing';
+        this.emitTimeline(true);
+      }
       this.callbacks.onRecordingStatus?.('recording');
     }
   }
@@ -1023,8 +1450,11 @@ export class MetropolitanScene {
       this.heroCar.group.position.z = cz;
 
       // Wheel spin + steering visuals + brake lights
-      this.heroCar.setWheelKinematics(this.carSteerAngle, (this.carSpeed * dt) / 0.414);
-      this.heroCar.setBraking(isBraking && Math.abs(this.carSpeed) > 0.1);
+      const wheelSpinDelta = (this.carSpeed * dt) / 0.414;
+      this.carWheelSpin += wheelSpinDelta;
+      this.heroCar.setWheelKinematics(this.carSteerAngle, wheelSpinDelta);
+      this.carIsBraking = isBraking && Math.abs(this.carSpeed) > 0.1;
+      this.heroCar.setBraking(this.carIsBraking);
 
       // Keep seated character glued to driver seat inside moving car
       this.heroCar.getSeatWorldPos(this._seatWorld);
@@ -1345,8 +1775,28 @@ export class MetropolitanScene {
       }
     }
 
-    // Move player & car first so camera & traffic react immediately
-    this.stepPlayerAndCar(dt);
+    const isPlaying = this.timelineStatus === 'playing';
+    const isPausedLike =
+      this.timelineStatus === 'paused' || this.timelineStatus === 'record_paused';
+
+    if (isPlaying) {
+      this.timelineTime = Math.min(this.trimEnd, this.timelineTime + dt);
+      this.emitTimeline(false);
+    } else if (this.timelineStatus === 'recording') {
+      this.timelineTime = Math.min(this.timelineDuration, this.timelineTime + dt);
+    }
+
+    const useCharTrack =
+      this.keyframes.length > 0 && (isPlaying || (isPausedLike && !this.freeOverrideChar));
+    const useCamTrack =
+      this.keyframes.length > 0 && (isPlaying || (isPausedLike && !this.freeOverrideCam));
+
+    if (useCharTrack) {
+      this.applyTimelineFrame(this.timelineTime, dt, true, false);
+    } else {
+      // Move player & car first so camera & traffic react immediately
+      this.stepPlayerAndCar(dt);
+    }
 
     // Move focused sunlight shadow frustum softly with player so shadows stay crisp down the avenue
     const sunAnchorX = this.heroCar.group.position.x * 0.2;
@@ -1424,8 +1874,32 @@ export class MetropolitanScene {
 
     this.pedestrians.update(dt, this.elapsed, this.config.weather);
 
-    // Update camera last
-    this.stepCamera(dt);
+    // Apply recorded camera OR live camera controls
+    if (useCamTrack) {
+      this.applyTimelineFrame(this.timelineTime, dt, false, true);
+    } else {
+      this.stepCamera(dt);
+    }
+
+    if (this.timelineStatus === 'recording') {
+      this.recordKeyframe(this.timelineTime);
+      this.timelineRecordedDuration =
+        this.keyframes.length > 0 ? this.keyframes[this.keyframes.length - 1].t : 0;
+      this.emitTimeline(false);
+      if (this.timelineTime >= this.timelineDuration) {
+        this.stopAnimationRecording();
+      }
+    } else if (isPlaying && this.timelineTime >= this.trimEnd) {
+      this.timelineStatus = 'paused';
+      this.emitTimeline(true);
+      if (this.isExportingTimeline && this.recorder && this.recordStatus === 'recording') {
+        try {
+          this.recorder.stop();
+        } catch {
+          this.isExportingTimeline = false;
+        }
+      }
+    }
   }
 
   private afterDraw(cb: () => void) {
