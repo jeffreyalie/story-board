@@ -56,7 +56,12 @@ export default function App() {
       onRecordingStatus: (status) => setRecordingStatus(status),
       onPlayerHud: (state) => setPlayerHud(state),
       onContextLost: (lost) => setContextLost(lost),
-      onPresetCancelled: () => setActivePreset('hero'),
+      onOrbitCancelled: () =>
+        setConfig((prev) => ({
+          ...prev,
+          camera: { ...prev.camera, orbitEnabled: false },
+        })),
+      onCustomAngle: () => setActivePreset('custom'),
     });
     engineRef.current = engine;
 
@@ -185,6 +190,11 @@ export default function App() {
         const idx = parseInt(e.key, 10) - 1;
         const preset = CAMERA_PRESETS[idx];
         if (preset) handleSelectPreset(preset.id);
+      } else if (e.key === '8') {
+        setConfig((prev) => ({
+          ...prev,
+          camera: { ...prev.camera, orbitEnabled: !prev.camera.orbitEnabled },
+        }));
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -247,6 +257,12 @@ export default function App() {
                 ? 'Interior'
                 : CAMERA_PRESETS.find((p) => p.id === activePreset)?.label ?? 'Free Cam'}
             </span>
+            {config.camera.orbitEnabled && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-amber-300 font-medium">Orbit</span>
+              </>
+            )}
             {playerHud.mode === 'driving' && (
               <>
                 <span aria-hidden="true">·</span>

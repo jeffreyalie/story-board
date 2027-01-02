@@ -40,8 +40,8 @@ interface RelativeCameraPreset {
   followHeading?: boolean;
 }
 
-// Every angle is defined relative to the active follow subject (character on foot or car while driving)
-const RELATIVE_PRESETS: Record<Exclude<CameraPresetId, 'orbit'>, RelativeCameraPreset> = {
+// Every preset angle is defined relative to the active follow subject (character on foot or car while driving)
+const RELATIVE_PRESETS: Record<Exclude<CameraPresetId, 'custom'>, RelativeCameraPreset> = {
   // Signature establishing 3/4 view framing subject, car, café, and avenue
   hero: {
     posOffset: new THREE.Vector3(6.6, 2.55, 8.8),
@@ -124,7 +124,8 @@ export interface EngineCallbacks {
   onRecordingStatus?: (status: RecordingStatus) => void;
   onPlayerHud?: (state: PlayerHudState) => void;
   onContextLost?: (lost: boolean) => void;
-  onPresetCancelled?: () => void;
+  onOrbitCancelled?: () => void;
+  onCustomAngle?: () => void;
 }
 
 export class MetropolitanScene {
@@ -177,13 +178,20 @@ export class MetropolitanScene {
   // Camera & Follow State
   private activePreset: CameraPresetId = 'hero';
   private presetTransitionAlpha = 0; // >0 while lerping into a newly selected preset
-  private orbitAngle = 0.55;
-  private orbitStartAngle = 0.55;
   private orbitProgressRad = 0;
   private orbitPingPongDir: 1 | -1 = 1;
   private handheldPhase = 0;
   private lastFollowPos = new THREE.Vector3(-7.95, 0.16, 1.55);
   private userOrbitedSincePreset = false;
+  private customPosOffset = new THREE.Vector3(6.6, 2.55, 8.8);
+  private customTargetOffset = new THREE.Vector3(-0.4, 1.35, -0.4);
+  private isUserDraggingControls = false;
+  private pendingCustomSwitch = false;
+  private didMoveDuringControls = false;
+  private orbitSettleTimer = 0;
+  private readonly _controlsStartCamPos = new THREE.Vector3();
+  private readonly _controlsStartTarget = new THREE.Vector3();
+  private readonly _customArm = new THREE.Vector3();
 
   private keys = new Set<string>();
   private frameId = 0;
@@ -269,6 +277,8 @@ export class MetropolitanScene {
     this.controls.rotateSpeed = 0.72;
     this.controls.zoomSpeed = 0.9;
     this.controls.addEventListener('start', this.onControlsStart);
+    this.controls.addEventListener('change', this.onControlsChange);
+    this.controls.addEventListener('end', this.onControlsEnd);
 
     // Lighting Rig
     this.hemiLight = new THREE.HemisphereLight(0xa8d0f5, 0x5e554a, 0.95);
@@ -332,6 +342,7 @@ export class MetropolitanScene {
     this.camera.position.copy(this.lastFollowPos).add(RELATIVE_PRESETS.hero.posOffset);
     this.controls.target.copy(this.lastFollowPos).add(RELATIVE_PRESETS.hero.targetOffset);
     this.controls.update();
+    this.captureCustomAngle();
 
     // Pedestrians & Active Traffic
     this.pedestrians = buildPedestrians(this.materials);
@@ -354,6 +365,7 @@ export class MetropolitanScene {
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: true });
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -364,13 +376,58 @@ export class MetropolitanScene {
     this.tick();
   }
 
-  private onControlsStart = () => {
+  private captureCustomAngle() {
+    this.getActiveSubjectPosition(this._subjectPos);
+    this.customPosOffset.subVectors(this.camera.position, this._subjectPos);
+    this.customTargetOffset.subVectors(this.controls.target, this._subjectPos);
+  }
+
+  private switchToCustomAngle() {
     this.presetTransitionAlpha = 0;
     this.userOrbitedSincePreset = true;
-    if (this.activePreset === 'orbit') {
-      this.activePreset = 'hero';
-      this.callbacks.onPresetCancelled?.();
+    this.orbitProgressRad = 0;
+    this.orbitPingPongDir = 1;
+    this.captureCustomAngle();
+    if (this.activePreset !== 'custom') {
+      this.activePreset = 'custom';
+      this.callbacks.onCustomAngle?.();
     }
+  }
+
+  private onControlsStart = () => {
+    this.isUserDraggingControls = true;
+    this.pendingCustomSwitch = true;
+    this.didMoveDuringControls = false;
+    this._controlsStartCamPos.copy(this.camera.position);
+    this._controlsStartTarget.copy(this.controls.target);
+  };
+
+  private onControlsChange = () => {
+    if (!this.isUserDraggingControls || !this.pendingCustomSwitch) return;
+    const camMoved = this.camera.position.distanceTo(this._controlsStartCamPos);
+    const tgtMoved = this.controls.target.distanceTo(this._controlsStartTarget);
+    if (camMoved > 0.025 || tgtMoved > 0.025) {
+      this.didMoveDuringControls = true;
+      this.pendingCustomSwitch = false;
+      this.switchToCustomAngle();
+    }
+  };
+
+  private onControlsEnd = () => {
+    this.isUserDraggingControls = false;
+    this.pendingCustomSwitch = false;
+    if (this.didMoveDuringControls) {
+      this.captureCustomAngle();
+      this.orbitProgressRad = 0;
+      this.orbitPingPongDir = 1;
+      this.orbitSettleTimer = 0.22;
+      this.didMoveDuringControls = false;
+    }
+  };
+
+  private handleWheel = () => {
+    this.switchToCustomAngle();
+    this.orbitSettleTimer = 0.28;
   };
 
   private handleResize = () => {
@@ -510,6 +567,10 @@ export class MetropolitanScene {
       this.controls.target.copy(this.heroChar.group.position).add(RELATIVE_PRESETS.hero.targetOffset);
       this.controls.update();
     }
+    this.captureCustomAngle();
+    this.orbitProgressRad = 0;
+    this.orbitPingPongDir = 1;
+    this.orbitSettleTimer = 0;
     this.emitHud(true);
   }
 
@@ -559,6 +620,7 @@ export class MetropolitanScene {
     const prevWeather = this.config.weather;
     const prevAudio = this.config.ambientAudio;
     const prevFov = this.config.camera.fov;
+    const prevOrbitEnabled = this.config.camera.orbitEnabled;
     const prevOrbitSpan = this.config.camera.orbitSpan;
     const prevOrbitDir = this.config.camera.orbitDirection;
     const prevOrbitLoop = this.config.camera.orbitLoop;
@@ -569,15 +631,23 @@ export class MetropolitanScene {
     this.pedestrians.setCount(this.config.pedestrianCount);
     this.traffic.setCount(this.config.trafficCount);
 
+    // Reset orbit sweep when turning Orbit Tour On or modifying arc/direction/loop settings
     if (
-      this.activePreset === 'orbit' &&
-      (prevOrbitSpan !== this.config.camera.orbitSpan ||
-        prevOrbitDir !== this.config.camera.orbitDirection ||
-        prevOrbitLoop !== this.config.camera.orbitLoop)
+      (this.config.camera.orbitEnabled && !prevOrbitEnabled) ||
+      (this.config.camera.orbitEnabled &&
+        (prevOrbitSpan !== this.config.camera.orbitSpan ||
+          prevOrbitDir !== this.config.camera.orbitDirection ||
+          prevOrbitLoop !== this.config.camera.orbitLoop))
     ) {
-      this.orbitStartAngle = this.orbitAngle;
+      if (this.config.camera.orbitEnabled && !prevOrbitEnabled && this.activePreset === 'custom') {
+        this.captureCustomAngle();
+      }
       this.orbitProgressRad = 0;
       this.orbitPingPongDir = 1;
+      this.orbitSettleTimer = 0;
+      if (this.activePreset !== 'custom') {
+        this.userOrbitedSincePreset = false;
+      }
     }
 
     if (prevAudio !== this.config.ambientAudio || prevWeather !== this.config.weather) {
@@ -592,18 +662,36 @@ export class MetropolitanScene {
   public setCameraPreset(preset: CameraPresetId) {
     this.activePreset = preset;
     this.userOrbitedSincePreset = false;
-    if (preset === 'orbit') {
-      this.presetTransitionAlpha = 0;
-      this.getActiveSubjectPosition(this._subjectPos);
-      const dx = this.camera.position.x - this._subjectPos.x;
-      const dz = this.camera.position.z - this._subjectPos.z;
-      this.orbitStartAngle = Math.atan2(dx, dz);
-      this.orbitAngle = this.orbitStartAngle;
-      this.orbitProgressRad = 0;
-      this.orbitPingPongDir = 1;
-      return;
-    }
     this.presetTransitionAlpha = 1.0;
+    this.orbitSettleTimer = 0;
+    // Start a fresh sweep from the selected angle (including Custom Angle) if Orbit Tour is active
+    this.orbitProgressRad = 0;
+    this.orbitPingPongDir = 1;
+  }
+
+  private advanceOrbitDelta(dt: number, speedScale: number): number {
+    if (!this.config.camera.orbitEnabled) return 0;
+    const step = dt * this.config.camera.orbitSpeed * speedScale;
+    const baseDir = this.config.camera.orbitDirection === 'cw' ? -1 : 1;
+    if (this.config.camera.orbitSpan === 180) {
+      if (this.config.camera.orbitLoop) {
+        this.orbitProgressRad += step * this.orbitPingPongDir;
+        if (this.orbitProgressRad >= Math.PI) {
+          this.orbitProgressRad = Math.PI;
+          this.orbitPingPongDir = -1;
+        } else if (this.orbitProgressRad <= 0) {
+          this.orbitProgressRad = 0;
+          this.orbitPingPongDir = 1;
+        }
+      } else {
+        this.orbitProgressRad = Math.min(Math.PI, this.orbitProgressRad + step);
+      }
+    } else {
+      this.orbitProgressRad = this.config.camera.orbitLoop
+        ? (this.orbitProgressRad + step) % (Math.PI * 2)
+        : Math.min(Math.PI * 2, this.orbitProgressRad + step);
+    }
+    return baseDir * this.orbitProgressRad;
   }
 
   public resetCamera() {
@@ -1038,78 +1126,115 @@ export class MetropolitanScene {
     this._subjectDelta.subVectors(this._subjectPos, this.lastFollowPos);
     this.lastFollowPos.copy(this._subjectPos);
 
-    // Keep camera tracking the moving character/car regardless of selected viewing angle!
-    if (this.config.camera.followTarget) {
-      if (this.sceneMode === 'cafe') {
-        // Dedicated interior camera framing inside Café Lumière (keeps clear of walls & ceiling)
-        if (this.activePreset === 'orbit') {
-          const step = dt * this.config.camera.orbitSpeed * 0.5;
-          const baseDir = this.config.camera.orbitDirection === 'cw' ? -1 : 1;
-          if (this.config.camera.orbitSpan === 180) {
-            if (this.config.camera.orbitLoop) {
-              this.orbitProgressRad += step * this.orbitPingPongDir;
-              if (this.orbitProgressRad >= Math.PI) {
-                this.orbitProgressRad = Math.PI;
-                this.orbitPingPongDir = -1;
-              } else if (this.orbitProgressRad <= 0) {
-                this.orbitProgressRad = 0;
-                this.orbitPingPongDir = 1;
-              }
-            } else {
-              this.orbitProgressRad = Math.min(Math.PI, this.orbitProgressRad + step);
-            }
+    // Countdown short damping settle window after user finishes dragging or scrolling
+    if (this.orbitSettleTimer > 0 && !this.isUserDraggingControls) {
+      this.orbitSettleTimer = Math.max(0, this.orbitSettleTimer - dt);
+    }
+
+    const userControlling = this.isUserDraggingControls || this.orbitSettleTimer > 0;
+
+    // Keep camera tracking the moving character/car & drive orbit tour on all angles (including Custom Angle)
+    if (userControlling) {
+      if (this.config.camera.followTarget) {
+        this.camera.position.add(this._subjectDelta);
+        this.controls.target.add(this._subjectDelta);
+      }
+      this.controls.update();
+      if (this.activePreset === 'custom') {
+        this.captureCustomAngle();
+      }
+    } else if (this.config.camera.followTarget || this.config.camera.orbitEnabled) {
+      if (this.activePreset === 'custom') {
+        if (this.config.camera.orbitEnabled) {
+          const speedScale = this.sceneMode === 'cafe' ? 0.5 : 0.65;
+          const orbitDelta = this.advanceOrbitDelta(dt, speedScale);
+          // Rotate camera arm around the user's exact framed target point
+          this._customArm.subVectors(this.customPosOffset, this.customTargetOffset);
+          this._customArm.applyAxisAngle(this._upAxis, orbitDelta);
+          this._goalTarget.copy(this._subjectPos).add(this.customTargetOffset);
+          this._goalCamPos.copy(this._goalTarget).add(this._customArm);
+          if (this.sceneMode === 'cafe') {
+            this._goalCamPos.x = THREE.MathUtils.clamp(
+              this._goalCamPos.x,
+              CAFE_WORLD_ORIGIN.x - CAFE_DEPTH + 0.9,
+              CAFE_WORLD_ORIGIN.x - 0.5
+            );
+            this._goalCamPos.z = THREE.MathUtils.clamp(
+              this._goalCamPos.z,
+              CAFE_WORLD_ORIGIN.z - CAFE_LENGTH / 2 + 0.85,
+              CAFE_WORLD_ORIGIN.z + CAFE_LENGTH / 2 - 0.85
+            );
+            this._goalCamPos.y = THREE.MathUtils.clamp(this._goalCamPos.y, 0.9, 3.75);
           } else {
-            this.orbitProgressRad = this.config.camera.orbitLoop
-              ? (this.orbitProgressRad + step) % (Math.PI * 2)
-              : Math.min(Math.PI * 2, this.orbitProgressRad + step);
+            this._goalCamPos.y = Math.max(0.85, this._goalCamPos.y);
           }
-          this.orbitAngle = this.orbitStartAngle + baseDir * this.orbitProgressRad;
-          const radius = 3.2;
-          this._goalCamPos.set(
-            this._subjectPos.x + Math.sin(this.orbitAngle) * radius,
-            2.15,
-            this._subjectPos.z + Math.cos(this.orbitAngle) * radius
-          );
-          this._goalTarget.set(this._subjectPos.x - 1.4, 1.35, this._subjectPos.z);
-          this._goalCamPos.x = THREE.MathUtils.clamp(
-            this._goalCamPos.x,
-            CAFE_WORLD_ORIGIN.x - CAFE_DEPTH + 0.9,
-            CAFE_WORLD_ORIGIN.x - 0.55
-          );
-          this._goalCamPos.z = THREE.MathUtils.clamp(
-            this._goalCamPos.z,
-            CAFE_WORLD_ORIGIN.z - CAFE_LENGTH / 2 + 0.9,
-            CAFE_WORLD_ORIGIN.z + CAFE_LENGTH / 2 - 0.9
-          );
-          const k = 1 - Math.exp(-3.4 * dt);
+          const k = 1 - Math.exp(-6.0 * dt);
           this.camera.position.lerp(this._goalCamPos, k);
           this.controls.target.lerp(this._goalTarget, k);
-        } else if (!this.userOrbitedSincePreset) {
-          // Angle shifts smoothly inside Café depending on preset key (1-6)
+        } else if (this.presetTransitionAlpha > 0) {
+          // Returning smoothly to saved Custom Angle when clicking the Custom Angle button
+          this._goalTarget.copy(this._subjectPos).add(this.customTargetOffset);
+          this._goalCamPos.copy(this._subjectPos).add(this.customPosOffset);
+          const k = 1 - Math.exp(-4.8 * dt);
+          this.camera.position.lerp(this._goalCamPos, k);
+          this.controls.target.lerp(this._goalTarget, k);
+          if (this.camera.position.distanceTo(this._goalCamPos) < 0.08) {
+            this.presetTransitionAlpha = 0;
+          }
+        } else {
+          // Keep user's custom angle locked onto the moving subject when follow is active
+          if (this.config.camera.followTarget) {
+            this.camera.position.add(this._subjectDelta);
+            this.controls.target.add(this._subjectDelta);
+          }
+          this.captureCustomAngle();
+        }
+      } else if (this.sceneMode === 'cafe') {
+        // Dedicated interior camera framing inside Café Lumière (keeps clear of walls & ceiling)
+        if (!this.userOrbitedSincePreset || this.config.camera.orbitEnabled) {
+          const orbitDelta = this.advanceOrbitDelta(dt, 0.5);
           if (this.activePreset === 'portrait') {
-            this._goalCamPos.set(this._subjectPos.x + 1.5, 1.72, this._subjectPos.z + 1.6);
+            this._rotOffset.set(1.5, 1.55, 1.6);
             this._goalTarget.set(this._subjectPos.x, 1.25, this._subjectPos.z);
           } else if (this.activePreset === 'cafe') {
             // View from behind counter looking out through transparent glass windows to street
-            this._goalCamPos.set(CAFE_WORLD_ORIGIN.x - 7.1, 2.0, CAFE_WORLD_ORIGIN.z - 2.6);
+            this._rotOffset.set(0.0, 1.85, -2.6);
             this._goalTarget.set(CAFE_WORLD_ORIGIN.x + 2.2, 1.35, CAFE_WORLD_ORIGIN.z + 0.4);
           } else if (this.activePreset === 'aerial') {
-            this._goalCamPos.set(CAFE_WORLD_ORIGIN.x - 1.2, 3.6, CAFE_WORLD_ORIGIN.z + 4.8);
+            this._rotOffset.set(3.2, 3.4, 3.6);
             this._goalTarget.set(CAFE_WORLD_ORIGIN.x - 6.2, 1.15, CAFE_WORLD_ORIGIN.z - 0.2);
           } else if (this.activePreset === 'street') {
-            this._rotOffset.set(0.25, 1.85, -2.5).applyAxisAngle(this._upAxis, subjectHeading);
-            this._rotTarget.set(0, 1.25, 3.2).applyAxisAngle(this._upAxis, subjectHeading);
-            this._goalCamPos.copy(this._subjectPos).add(this._rotOffset);
-            this._goalTarget.copy(this._subjectPos).add(this._rotTarget);
+            this._rotOffset.set(0.25, 1.7, -2.5).applyAxisAngle(this._upAxis, subjectHeading);
+            this._goalTarget.set(this._subjectPos.x, 1.25, this._subjectPos.z);
           } else {
             // Hero / Car interior establishing angle: frames hero, barista, counter, pastries & glass windows
-            this._goalCamPos.set(
-              THREE.MathUtils.clamp(this._subjectPos.x + 1.75, CAFE_WORLD_ORIGIN.x - 6.0, CAFE_WORLD_ORIGIN.x - 0.65),
-              2.15,
-              THREE.MathUtils.clamp(this._subjectPos.z + 2.7, CAFE_WORLD_ORIGIN.z - 5.8, CAFE_WORLD_ORIGIN.z + 5.8)
-            );
+            this._rotOffset.set(1.75, 2.0, 2.7);
             this._goalTarget.set(CAFE_WORLD_ORIGIN.x - 6.8, 1.38, CAFE_WORLD_ORIGIN.z - 0.2);
           }
+
+          if (orbitDelta !== 0) {
+            this._rotOffset.applyAxisAngle(this._upAxis, orbitDelta);
+            if (this.activePreset === 'cafe') {
+              this._goalTarget.set(this._subjectPos.x, 1.3, this._subjectPos.z);
+            }
+          }
+
+          if (this.activePreset === 'cafe' && orbitDelta === 0) {
+            this._goalCamPos.set(
+              CAFE_WORLD_ORIGIN.x - 7.1,
+              2.0,
+              CAFE_WORLD_ORIGIN.z - 2.6
+            );
+          } else if (this.activePreset === 'aerial' && orbitDelta === 0) {
+            this._goalCamPos.set(
+              CAFE_WORLD_ORIGIN.x - 1.2,
+              3.6,
+              CAFE_WORLD_ORIGIN.z + 4.8
+            );
+          } else {
+            this._goalCamPos.copy(this._subjectPos).add(this._rotOffset);
+          }
+
           this._goalCamPos.x = THREE.MathUtils.clamp(
             this._goalCamPos.x,
             CAFE_WORLD_ORIGIN.x - CAFE_DEPTH + 0.9,
@@ -1132,41 +1257,12 @@ export class MetropolitanScene {
           this.camera.position.add(this._subjectDelta);
           this.controls.target.add(this._subjectDelta);
         }
-      } else if (this.activePreset === 'orbit') {
-        const step = dt * this.config.camera.orbitSpeed * 0.65;
-        const baseDir = this.config.camera.orbitDirection === 'cw' ? -1 : 1;
-        if (this.config.camera.orbitSpan === 180) {
-          if (this.config.camera.orbitLoop) {
-            this.orbitProgressRad += step * this.orbitPingPongDir;
-            if (this.orbitProgressRad >= Math.PI) {
-              this.orbitProgressRad = Math.PI;
-              this.orbitPingPongDir = -1;
-            } else if (this.orbitProgressRad <= 0) {
-              this.orbitProgressRad = 0;
-              this.orbitPingPongDir = 1;
-            }
-          } else {
-            this.orbitProgressRad = Math.min(Math.PI, this.orbitProgressRad + step);
-          }
-        } else {
-          this.orbitProgressRad = this.config.camera.orbitLoop
-            ? (this.orbitProgressRad + step) % (Math.PI * 2)
-            : Math.min(Math.PI * 2, this.orbitProgressRad + step);
-        }
-        this.orbitAngle = this.orbitStartAngle + baseDir * this.orbitProgressRad;
-        const radius = this.playerMode === 'driving' ? 10.5 : 8.5;
-        this._goalCamPos.set(
-          this._subjectPos.x + Math.sin(this.orbitAngle) * radius,
-          this._subjectPos.y + 3.0 + Math.sin(this.orbitAngle * 1.4) * 0.75,
-          this._subjectPos.z + Math.cos(this.orbitAngle) * radius
-        );
-        this._goalTarget.set(this._subjectPos.x, this._subjectPos.y + 1.25, this._subjectPos.z);
-        this.camera.position.lerp(this._goalCamPos, 1 - Math.exp(-3.4 * dt));
-        this.controls.target.lerp(this._goalTarget, 1 - Math.exp(-4.0 * dt));
       } else {
         const preset = RELATIVE_PRESETS[this.activePreset];
-        if (!this.userOrbitedSincePreset) {
-          // Actively track preset angle (including heading-aligned chase cam on Street view!)
+        if (!this.userOrbitedSincePreset || this.config.camera.orbitEnabled) {
+          const orbitDelta = this.advanceOrbitDelta(dt, 0.65);
+
+          // Base angle offset (including heading-aligned chase cam on Street view)
           if (preset.followHeading) {
             this._rotOffset.copy(preset.posOffset).applyAxisAngle(this._upAxis, subjectHeading);
             this._rotTarget.copy(preset.targetOffset).applyAxisAngle(this._upAxis, subjectHeading);
@@ -1174,11 +1270,18 @@ export class MetropolitanScene {
             this._rotOffset.copy(preset.posOffset);
             this._rotTarget.copy(preset.targetOffset);
           }
+
+          // Orbit Tour rotates smoothly around the subject at ANY selected camera angle's radius & height!
+          if (orbitDelta !== 0) {
+            this._rotOffset.applyAxisAngle(this._upAxis, orbitDelta);
+            this._rotTarget.set(0, Math.min(1.45, Math.max(0.95, preset.targetOffset.y)), 0);
+          }
+
           this._goalCamPos.copy(this._subjectPos).add(this._rotOffset);
           this._goalTarget.copy(this._subjectPos).add(this._rotTarget);
           // Clamp slightly above ground & keep clear of west/east walls when hero is outdoors
           this._goalCamPos.y = Math.max(0.85, this._goalCamPos.y);
-          if (this._subjectPos.x >= CAFE_WORLD_ORIGIN.x) {
+          if (!this.config.camera.orbitEnabled && this._subjectPos.x >= CAFE_WORLD_ORIGIN.x) {
             this._goalCamPos.x = THREE.MathUtils.clamp(this._goalCamPos.x, -13.6, 13.6);
           }
 
@@ -1196,9 +1299,10 @@ export class MetropolitanScene {
           this.controls.target.add(this._subjectDelta);
         }
       }
+      this.controls.update();
+    } else {
+      this.controls.update();
     }
-
-    this.controls.update();
 
     // Keep camera inside Café Lumière bounds when in café scene mode
     if (this.sceneMode === 'cafe') {
@@ -1381,8 +1485,11 @@ export class MetropolitanScene {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
 
     this.controls.removeEventListener('start', this.onControlsStart);
+    this.controls.removeEventListener('change', this.onControlsChange);
+    this.controls.removeEventListener('end', this.onControlsEnd);
     this.controls.dispose();
 
     this.skyWeather.dispose();

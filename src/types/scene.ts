@@ -1,6 +1,6 @@
 export type WeatherMode = 'clear' | 'cloudy' | 'rain' | 'fog' | 'snow';
 
-export type CameraPresetId = 'hero' | 'portrait' | 'car' | 'street' | 'cafe' | 'aerial' | 'orbit';
+export type CameraPresetId = 'hero' | 'portrait' | 'car' | 'street' | 'cafe' | 'aerial' | 'custom';
 
 export type RecordingQuality = 'standard' | 'high' | 'cinema';
 
@@ -28,6 +28,7 @@ export type OrbitDirection = 'cw' | 'ccw';
 
 export interface CameraSettings {
   fov: number; // 28..75
+  orbitEnabled: boolean;
   orbitSpeed: number; // 0.1..1.5
   orbitSpan: OrbitSpan;
   orbitDirection: OrbitDirection;
@@ -117,6 +118,7 @@ export const DEFAULT_SCENE_CONFIG: SceneConfig = {
   ambientAudio: false,
   camera: {
     fov: 46,
+    orbitEnabled: false,
     orbitSpeed: 0.45,
     orbitSpan: 360,
     orbitDirection: 'cw',
@@ -153,7 +155,7 @@ export const CAMERA_PRESETS: { id: CameraPresetId; label: string; key: string }[
   { id: 'street', label: 'Street', key: '4' },
   { id: 'cafe', label: 'Café', key: '5' },
   { id: 'aerial', label: 'Aerial', key: '6' },
-  { id: 'orbit', label: 'Orbit Tour', key: '7' },
+  { id: 'custom', label: 'Custom Angle', key: '7' },
 ];
 
 export const OUTFIT_OPTIONS: { id: OutfitStyle; label: string }[] = [

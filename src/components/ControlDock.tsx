@@ -769,9 +769,26 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 </button>
               </div>
 
-              {/* Orbit Tour Options: 180° / 360°, CW / CCW, Loop */}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-white/10">
+              {/* Orbit Tour Options: On / Off, 180° / 360°, CW / CCW, Loop */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 border-t border-white/10">
                 <span className="text-[11px] text-slate-400 whitespace-nowrap">Orbit Tour</span>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      camera: { ...prev.camera, orbitEnabled: !prev.camera.orbitEnabled },
+                    }))
+                  }
+                  className={`px-3 py-1 rounded text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    config.camera.orbitEnabled
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-white/10 text-slate-100 hover:bg-white/18'
+                  }`}
+                >
+                  {config.camera.orbitEnabled ? 'Orbit On' : 'Orbit Off'}
+                </button>
 
                 <div className="flex items-center gap-1">
                   {([180, 360] as const).map((span) => (
@@ -932,7 +949,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 </button>
 
                 <span className="text-[11px] text-slate-400 whitespace-nowrap hidden md:inline">
-                  Drag orbit · Scroll zoom · 1–7 angles
+                  Drag orbit · Scroll zoom · 1–7 angles · 8 orbit
                 </span>
               </div>
             </div>
