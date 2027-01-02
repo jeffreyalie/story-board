@@ -1105,7 +1105,16 @@ export const ControlDock: React.FC<ControlDockProps> = ({
         </div>
 
         {/* Always-Visible Bottom Recording & Timeline Sub-Panel */}
-        <div className="border-t border-white/10 bg-black/25 px-4 py-2.5 flex flex-col gap-2">
+        <div className="border-t border-white/15 bg-black/25 px-4 pt-2 pb-2.5 flex flex-col gap-2">
+          {/* Centered Common Panel Heading */}
+          <div className="flex items-center gap-3 select-none">
+            <span className="h-px flex-1 bg-white/10" aria-hidden="true" />
+            <h2 className="text-[11px] font-semibold tracking-wider uppercase text-slate-300 whitespace-nowrap">
+              Record and Export
+            </h2>
+            <span className="h-px flex-1 bg-white/10" aria-hidden="true" />
+          </div>
+
           {/* Row 1: Animation Recording (Pause/Resume/Stop), Preview Playback & Export MP4 */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Left: Animation Recording + Playback */}
