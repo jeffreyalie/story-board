@@ -1,11 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
   CameraPresetId,
-  GLB_EXPORT_OPTIONS,
-  GlbExportTarget,
   PlayerHudState,
   PlayerMode,
   RecordedClipInfo,
@@ -288,23 +285,19 @@ export class MetropolitanScene {
     this.scene.add(this.skyWeather.group);
 
     this.street = buildStreetAndProps(this.textures, this.materials);
-    this.street.group.name = 'Street_And_Props';
     this.scene.add(this.street.group);
 
     this.buildings = buildMetropolitanBuildings(this.textures, this.materials);
-    this.buildings.group.name = 'Buildings_And_Cafe';
     this.scene.add(this.buildings.group);
 
     // Hero Car parked cleanly beside West curb outside Café Lumière
     this.heroCar = buildHeroCar(this.textures, this.materials, initialConfig.character.carColor);
-    this.heroCar.group.name = 'Hero_Car';
     this.heroCar.group.position.set(-5.85, 0, 1.2);
     this.heroCar.group.rotation.y = 0; // Facing +Z along southbound curb lane
     this.scene.add(this.heroCar.group);
 
     // Main Character standing on the raised West sidewalk right beside their car
     this.heroChar = buildHeroCharacter(this.materials, initialConfig.character);
-    this.heroChar.group.name = 'Hero_Character';
     this.heroChar.group.position.set(-7.95, 0.16, 1.55);
     this.heroChar.group.rotation.y = 1.25; // Facing slightly toward avenue & camera
     this.scene.add(this.heroChar.group);
@@ -318,11 +311,11 @@ export class MetropolitanScene {
 
     // Pedestrians & Active Traffic
     this.pedestrians = buildPedestrians(this.materials);
-    this.pedestrians.group.name = 'Pedestrians';
+    this.pedestrians.setCount(initialConfig.pedestrianCount);
     this.scene.add(this.pedestrians.group);
 
     this.traffic = buildActiveTraffic(this.materials);
-    this.traffic.group.name = 'Active_Traffic';
+    this.traffic.setCount(initialConfig.trafficCount);
     this.scene.add(this.traffic.group);
 
     // Optional procedural city ambient audio
@@ -454,6 +447,8 @@ export class MetropolitanScene {
 
     this.heroChar.applyConfig(this.config.character, this.config.weather);
     this.heroCar.setPaintColor(this.config.character.carColor);
+    this.pedestrians.setCount(this.config.pedestrianCount);
+    this.traffic.setCount(this.config.trafficCount);
 
     if (prevAudio !== this.config.ambientAudio || prevWeather !== this.config.weather) {
       this.audio.setEnabled(this.config.ambientAudio, this.config.weather);
@@ -485,107 +480,6 @@ export class MetropolitanScene {
   public captureSnapshot(): string {
     this.renderer.render(this.scene, this.camera);
     return this.renderer.domElement.toDataURL('image/png');
-  }
-
-  public async exportGlb(
-    target: GlbExportTarget
-  ): Promise<{ blob: Blob; filename: string; sizeBytes: number }> {
-    const exporter = new GLTFExporter();
-    const meta = GLB_EXPORT_OPTIONS.find((o) => o.id === target) ?? GLB_EXPORT_OPTIONS[0];
-
-    let input: THREE.Object3D | THREE.Object3D[];
-    let recenterObj: THREE.Object3D | null = null;
-    const savedPos = new THREE.Vector3();
-    const savedRotY = 0;
-    let prevRotY = savedRotY;
-
-    switch (target) {
-      case 'car':
-        input = this.heroCar.group;
-        recenterObj = this.heroCar.group;
-        break;
-      case 'character':
-        input = this.heroChar.group;
-        recenterObj = this.heroChar.group;
-        break;
-      case 'buildings':
-        input = this.buildings.group;
-        break;
-      case 'street':
-        input = this.street.group;
-        break;
-      case 'traffic':
-        input = this.traffic.group;
-        break;
-      case 'full':
-      default:
-        input = [
-          this.street.group,
-          this.buildings.group,
-          this.heroCar.group,
-          this.heroChar.group,
-          this.pedestrians.group,
-          this.traffic.group,
-        ];
-        break;
-    }
-
-    // Temporarily hide non-Blender helper artifacts (sprites, additive cones, flat shadow decals)
-    const hiddenItems: THREE.Object3D[] = [];
-    const list = Array.isArray(input) ? input : [input];
-    for (const root of list) {
-      root.traverse((obj) => {
-        if (!obj.visible) return;
-        if (obj instanceof THREE.Sprite) {
-          obj.visible = false;
-          hiddenItems.push(obj);
-          return;
-        }
-        if (obj instanceof THREE.Mesh) {
-          const mat = obj.material;
-          if (
-            mat instanceof THREE.Material &&
-            (mat.blending === THREE.AdditiveBlending ||
-              (mat instanceof THREE.MeshBasicMaterial && mat.transparent && !mat.depthWrite))
-          ) {
-            obj.visible = false;
-            hiddenItems.push(obj);
-          }
-        }
-      });
-    }
-
-    // Place standalone asset exports cleanly at Blender world origin (0,0,0)
-    if (recenterObj) {
-      savedPos.copy(recenterObj.position);
-      prevRotY = recenterObj.rotation.y;
-      recenterObj.position.set(0, 0, 0);
-      recenterObj.rotation.y = 0;
-      recenterObj.updateMatrixWorld(true);
-    }
-
-    try {
-      const result = await exporter.parseAsync(input, {
-        binary: true,
-        embedImages: true,
-        onlyVisible: true,
-        trs: true,
-      });
-      if (!(result instanceof ArrayBuffer)) {
-        throw new Error('Expected binary GLB ArrayBuffer');
-      }
-      const blob = new Blob([result], { type: 'model/gltf-binary' });
-      return { blob, filename: meta.filename, sizeBytes: blob.size };
-    } finally {
-      for (const obj of hiddenItems) {
-        obj.visible = true;
-      }
-      if (recenterObj) {
-        recenterObj.position.copy(savedPos);
-        recenterObj.rotation.y = prevRotY;
-        recenterObj.updateMatrixWorld(true);
-      }
-    }
   }
 
   public startRecording(settings: RecordingSettings): boolean {

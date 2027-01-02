@@ -6,7 +6,6 @@ import {
   CAMERA_PRESETS,
   CameraPresetId,
   DEFAULT_SCENE_CONFIG,
-  GlbExportTarget,
   PlayerHudState,
   RecordedClipInfo,
   RecordingStatus,
@@ -36,11 +35,6 @@ export default function App() {
   const [lastClip, setLastClip] = useState<RecordedClipInfo | null>(null);
   const [previewClip, setPreviewClip] = useState<RecordedClipInfo | null>(null);
   const [recordingError, setRecordingError] = useState<string | null>(null);
-  const [glbExporting, setGlbExporting] = useState<GlbExportTarget | null>(null);
-  const [glbError, setGlbError] = useState<string | null>(null);
-  const [lastGlbInfo, setLastGlbInfo] = useState<{ filename: string; sizeBytes: number } | null>(
-    null
-  );
   const [contextLost, setContextLost] = useState(false);
 
   // Initialize Three.js engine once inside stable ref container
@@ -156,29 +150,6 @@ export default function App() {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-  }, []);
-
-  const handleExportGlb = useCallback(async (target: GlbExportTarget) => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    setGlbError(null);
-    setGlbExporting(target);
-    try {
-      const { blob, filename, sizeBytes } = await engine.exportGlb(target);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
-      setLastGlbInfo({ filename, sizeBytes });
-    } catch (err) {
-      setGlbError(err instanceof Error ? err.message : 'Failed to export 3D .glb file.');
-    } finally {
-      setGlbExporting(null);
-    }
   }, []);
 
   // Keyboard shortcuts: H toggle dock, R start/stop recording, 1-7 camera angles
@@ -317,9 +288,6 @@ export default function App() {
         recordingSeconds={recordingSeconds}
         lastClip={lastClip}
         recordingError={recordingError}
-        glbExporting={glbExporting}
-        glbError={glbError}
-        lastGlbInfo={lastGlbInfo}
         onToggleCollapse={() => setDockCollapsed((v) => !v)}
         onChangeConfig={handleChangeConfig}
         onSelectPreset={handleSelectPreset}
@@ -334,7 +302,6 @@ export default function App() {
         onSnapshot={handleSnapshot}
         onDownloadClip={triggerDownload}
         onPreviewClip={(clip) => setPreviewClip(clip)}
-        onExportGlb={(target) => void handleExportGlb(target)}
       />
 
       {/* Recorded Video Preview Modal */}

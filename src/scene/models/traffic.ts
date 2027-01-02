@@ -16,6 +16,7 @@ interface TrafficCar {
 
 export interface TrafficController {
   group: THREE.Group;
+  setCount: (count: number) => void;
   update: (
     dt: number,
     speedMultiplier: number,
@@ -232,6 +233,15 @@ export function buildActiveTraffic(mats: SceneMaterials): TrafficController {
     });
   }
 
+  let activeCount = Math.min(10, cars.length);
+  const setCount = (count: number) => {
+    activeCount = Math.max(0, Math.min(cars.length, Math.round(count)));
+    for (let i = 0; i < cars.length; i++) {
+      cars[i].group.visible = i < activeCount;
+    }
+  };
+  setCount(activeCount);
+
   const update = (
     dt: number,
     speedMultiplier: number,
@@ -242,7 +252,7 @@ export function buildActiveTraffic(mats: SceneMaterials): TrafficController {
     headConeMat.opacity = lightLevel * 0.095;
     taxiSignMat.emissiveIntensity = 0.5 + lightLevel * 1.4;
 
-    for (let i = 0; i < cars.length; i++) {
+    for (let i = 0; i < activeCount; i++) {
       const c = cars[i];
       let targetSpeed = c.baseSpeed * speedMultiplier;
 
@@ -261,8 +271,8 @@ export function buildActiveTraffic(mats: SceneMaterials): TrafficController {
         }
       }
 
-      // Simple same-lane spacing guard so vehicles never overlap
-      for (let j = 0; j < cars.length; j++) {
+      // Simple same-lane spacing guard so visible vehicles never overlap
+      for (let j = 0; j < activeCount; j++) {
         if (i === j) continue;
         const other = cars[j];
         if (other.laneX !== c.laneX || other.dir !== c.dir) continue;
@@ -291,6 +301,7 @@ export function buildActiveTraffic(mats: SceneMaterials): TrafficController {
 
   return {
     group,
+    setCount,
     update,
     dispose: () => {
       for (const g of geos) g.dispose();

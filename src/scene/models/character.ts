@@ -740,6 +740,7 @@ export function buildHeroCharacter(
 // --- Sidewalk Pedestrians System ---
 export interface PedestriansController {
   group: THREE.Group;
+  setCount: (count: number) => void;
   update: (dt: number, elapsed: number, weather: WeatherMode) => void;
   dispose: () => void;
 }
@@ -827,9 +828,19 @@ export function buildPedestrians(mats: SceneMaterials): PedestriansController {
     });
   });
 
+  let activeCount = Math.min(10, agents.length);
+  const setCount = (count: number) => {
+    activeCount = Math.max(0, Math.min(agents.length, Math.round(count)));
+    for (let i = 0; i < agents.length; i++) {
+      agents[i].rig.root.visible = i < activeCount;
+    }
+  };
+  setCount(activeCount);
+
   const update = (dt: number, elapsed: number, weather: WeatherMode) => {
     const isRaining = weather === 'rain';
-    for (const a of agents) {
+    for (let i = 0; i < activeCount; i++) {
+      const a = agents[i];
       a.z += a.dir * a.speed * dt;
       if (a.z > 68) a.z = -68;
       if (a.z < -68) a.z = 68;
@@ -869,6 +880,7 @@ export function buildPedestrians(mats: SceneMaterials): PedestriansController {
 
   return {
     group,
+    setCount,
     update,
     dispose: () => {
       for (const a of agents) a.rig.dispose();

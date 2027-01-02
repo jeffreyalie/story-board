@@ -10,7 +10,6 @@ An interactive 3D metropolitan street scene built with React, TypeScript, Vite, 
 - **Character & Car Customization**: Swap outerwear styles (Trench Coat, Blazer, Bomber, Hoodie), hair styles, accessories (Shades, Coffee, Phone, Umbrella), color swatches, car paint, and standing animations.
 - **Camera System**: Seven relative viewing angles (`Hero`, `Character`, `Car Detail`, `Street`, `Café`, `Aerial`, `Orbit Tour` — keys `1`–`7`) that automatically follow your character on foot and your car while driving, plus free orbit/zoom, FOV, orbit speed, and handheld motion controls.
 - **Real-Time Video Recording & Snapshots**: Capture the WebGL canvas directly using `MediaRecorder` with pause/resume, selectable FPS (`30`/`60`) and bitrate quality, optional procedural ambient city audio, instant video preview, PNG snapshots, and direct MP4/WebM export.
-- **Blender (.glb) Export**: Export binary `.glb` files with embedded textures directly from the **Record** tab (`Full Scene`, `Hero Car`, `Character`, `Buildings & Café`, `Street & Props`, or `Traffic`) and import them into Blender via `File → Import → glTF 2.0 (.glb/.gltf)`.
 
 ## Run Locally
 

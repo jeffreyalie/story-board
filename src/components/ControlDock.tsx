@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Box,
   Camera,
   Car,
   ChevronDown,
@@ -20,6 +19,7 @@ import {
   Square,
   Sun,
   User,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -30,8 +30,6 @@ import {
   CAR_COLORS,
   CameraPresetId,
   CharacterConfig,
-  GLB_EXPORT_OPTIONS,
-  GlbExportTarget,
   HAIR_COLORS,
   HAIR_OPTIONS,
   OUTFIT_OPTIONS,
@@ -50,7 +48,7 @@ import {
   formatDuration,
 } from '../types/scene';
 
-type DockTab = 'move' | 'environment' | 'character' | 'camera' | 'record';
+type DockTab = 'move' | 'environment' | 'character' | 'crowd' | 'camera' | 'record';
 
 interface ControlDockProps {
   config: SceneConfig;
@@ -61,9 +59,6 @@ interface ControlDockProps {
   recordingSeconds: number;
   lastClip: RecordedClipInfo | null;
   recordingError: string | null;
-  glbExporting: GlbExportTarget | null;
-  glbError: string | null;
-  lastGlbInfo: { filename: string; sizeBytes: number } | null;
   onToggleCollapse: () => void;
   onChangeConfig: (updater: (prev: SceneConfig) => SceneConfig) => void;
   onSelectPreset: (preset: CameraPresetId) => void;
@@ -78,7 +73,6 @@ interface ControlDockProps {
   onSnapshot: () => void;
   onDownloadClip: (clip: RecordedClipInfo) => void;
   onPreviewClip: (clip: RecordedClipInfo) => void;
-  onExportGlb: (target: GlbExportTarget) => void;
 }
 
 function SwatchRow({
@@ -128,9 +122,6 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   recordingSeconds,
   lastClip,
   recordingError,
-  glbExporting,
-  glbError,
-  lastGlbInfo,
   onToggleCollapse,
   onChangeConfig,
   onSelectPreset,
@@ -145,7 +136,6 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onSnapshot,
   onDownloadClip,
   onPreviewClip,
-  onExportGlb,
 }) => {
   const [tab, setTab] = useState<DockTab>('move');
 
@@ -160,6 +150,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
     { id: 'move', label: 'Controls', icon: <Gamepad2 className="w-3.5 h-3.5" /> },
     { id: 'environment', label: 'World', icon: <Sun className="w-3.5 h-3.5" /> },
     { id: 'character', label: 'Character', icon: <User className="w-3.5 h-3.5" /> },
+    { id: 'crowd', label: 'People & Traffic', icon: <Users className="w-3.5 h-3.5" /> },
     { id: 'camera', label: 'Camera', icon: <Camera className="w-3.5 h-3.5" /> },
     { id: 'record', label: 'Record', icon: <Film className="w-3.5 h-3.5" /> },
   ];
@@ -594,6 +585,135 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             </div>
           )}
 
+          {tab === 'crowd' && (
+            <div className="flex flex-col gap-3">
+              {/* Other Characters (0..10) */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-[240px] flex-1">
+                  <span className="text-[11px] text-slate-400 whitespace-nowrap w-28 shrink-0">
+                    Other Characters
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={10}
+                    step={1}
+                    value={config.pedestrianCount}
+                    onChange={(e) =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        pedestrianCount: parseInt(e.target.value, 10),
+                      }))
+                    }
+                    className="studio-slider"
+                    aria-label="Number of other characters"
+                  />
+                  <span className="font-mono-nums text-xs text-slate-100 w-9 text-right shrink-0">
+                    {config.pedestrianCount}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1 flex-wrap">
+                  {Array.from({ length: 11 }, (_, n) => {
+                    const active = config.pedestrianCount === n;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() =>
+                          onChangeConfig((prev) => ({ ...prev, pedestrianCount: n }))
+                        }
+                        className={`w-6 h-6 rounded text-[11px] font-mono-nums font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-white/6 text-slate-300 hover:bg-white/14 hover:text-white'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Traffic Cars (0..10) */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-[240px] flex-1">
+                  <span className="text-[11px] text-slate-400 whitespace-nowrap w-28 shrink-0">
+                    Traffic Cars
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={10}
+                    step={1}
+                    value={config.trafficCount}
+                    onChange={(e) =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        trafficCount: parseInt(e.target.value, 10),
+                      }))
+                    }
+                    className="studio-slider"
+                    aria-label="Number of traffic cars"
+                  />
+                  <span className="font-mono-nums text-xs text-slate-100 w-9 text-right shrink-0">
+                    {config.trafficCount}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1 flex-wrap">
+                  {Array.from({ length: 11 }, (_, n) => {
+                    const active = config.trafficCount === n;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() =>
+                          onChangeConfig((prev) => ({ ...prev, trafficCount: n }))
+                        }
+                        className={`w-6 h-6 rounded text-[11px] font-mono-nums font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-white/6 text-slate-300 hover:bg-white/14 hover:text-white'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Traffic Speed */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5 border-t border-white/10">
+                <div className="flex items-center gap-2 min-w-[240px] max-w-[360px] flex-1">
+                  <span className="text-[11px] text-slate-400 whitespace-nowrap w-28 shrink-0">
+                    Traffic Speed
+                  </span>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.8}
+                    step={0.1}
+                    value={config.trafficSpeed}
+                    onChange={(e) =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        trafficSpeed: parseFloat(e.target.value),
+                      }))
+                    }
+                    className="studio-slider"
+                    aria-label="Traffic speed"
+                  />
+                  <span className="font-mono-nums text-xs text-slate-200 w-9 text-right shrink-0">
+                    {config.trafficSpeed.toFixed(1)}x
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           {tab === 'camera' && (
             <div className="flex flex-col gap-3">
               {/* Angles Row */}
@@ -888,46 +1008,6 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   </div>
                 </div>
               )}
-              {/* Blender (.glb) 3D Export Row */}
-              <div className="flex flex-col gap-1.5 pt-2 border-t border-white/10">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="flex items-center gap-1 text-[11px] text-slate-400 mr-1 whitespace-nowrap shrink-0">
-                    <Box className="w-3.5 h-3.5 text-amber-400/90" />
-                    <span>Blender (.glb)</span>
-                  </span>
-                  {GLB_EXPORT_OPTIONS.map((opt) => {
-                    const isExporting = glbExporting === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        disabled={glbExporting !== null}
-                        onClick={() => onExportGlb(opt.id)}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:cursor-not-allowed ${
-                          isExporting
-                            ? 'bg-amber-500 text-slate-950'
-                            : 'bg-white/8 hover:bg-white/16 text-slate-200 disabled:opacity-45'
-                        }`}
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>{isExporting ? 'Exporting...' : opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {glbError && <p className="text-xs text-rose-400">{glbError}</p>}
-
-                {lastGlbInfo && !glbError && (
-                  <p className="text-[11px] text-slate-400">
-                    Saved <span className="text-slate-200 font-medium">{lastGlbInfo.filename}</span>{' '}
-                    <span className="font-mono-nums">
-                      ({(lastGlbInfo.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
-                    </span>
-                    {' · '}Import in Blender via File → Import → glTF 2.0
-                  </p>
-                )}
-              </div>
             </div>
           )}
         </div>
