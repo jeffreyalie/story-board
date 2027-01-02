@@ -6,12 +6,17 @@ export type RecordingQuality = 'standard' | 'high' | 'cinema';
 
 export type RecordingStatus = 'idle' | 'recording' | 'paused';
 
+export type SceneMode = 'outside' | 'cafe';
+
 export type PlayerMode = 'walking' | 'entering' | 'driving' | 'exiting';
 
 export interface PlayerHudState {
   mode: PlayerMode;
+  sceneMode: SceneMode;
   nearCar: boolean;
   doorOpen: boolean;
+  nearCafeDoor: boolean;
+  cafeDoorOpen: boolean;
   speedKmh: number;
 }
 

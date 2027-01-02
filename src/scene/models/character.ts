@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CharacterConfig, WeatherMode } from '../../types/scene';
 import { SceneMaterials } from '../materials';
 
-interface ArticulatedRig {
+export interface ArticulatedRig {
   root: THREE.Group;
   hips: THREE.Group;
   spine: THREE.Group;
@@ -49,7 +49,7 @@ interface ArticulatedRig {
   dispose: () => void;
 }
 
-function buildArticulatedHuman(
+export function buildArticulatedHuman(
   mats: SceneMaterials,
   config: {
     topColor: string;

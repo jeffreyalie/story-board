@@ -65,6 +65,7 @@ interface ControlDockProps {
   onResetCamera: () => void;
   onInteractCar: () => void;
   onToggleDoor: () => void;
+  onToggleCafeDoor: () => void;
   onVirtualInput: (input: { forward: number; turn: number }) => void;
   onStartRecording: () => void;
   onPauseRecording: () => void;
@@ -128,6 +129,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onResetCamera,
   onInteractCar,
   onToggleDoor,
+  onToggleCafeDoor,
   onVirtualInput,
   onStartRecording,
   onPauseRecording,
@@ -290,8 +292,17 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 </button>
               </div>
 
-              {/* Car Door & Enter / Exit Action */}
+              {/* Car & Café Door / Enter / Exit Action */}
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onToggleCafeDoor}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/8 hover:bg-white/16 text-slate-100 text-xs font-medium cursor-pointer whitespace-nowrap"
+                >
+                  <DoorOpen className="w-3.5 h-3.5" />
+                  <span>{playerHud.cafeDoorOpen ? 'Close Café Door' : 'Open Café Door'}</span>
+                </button>
+
                 {playerHud.mode === 'walking' && (
                   <button
                     type="button"
@@ -299,7 +310,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/8 hover:bg-white/16 text-slate-100 text-xs font-medium cursor-pointer whitespace-nowrap"
                   >
                     <DoorOpen className="w-3.5 h-3.5" />
-                    <span>{playerHud.doorOpen ? 'Close Door' : 'Open Door'}</span>
+                    <span>{playerHud.doorOpen ? 'Close Car Door' : 'Open Car Door'}</span>
                   </button>
                 )}
 

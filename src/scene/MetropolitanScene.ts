@@ -10,8 +10,16 @@ import {
   RecordingSettings,
   RecordingStatus,
   SceneConfig,
+  SceneMode,
 } from '../types/scene';
 import { StreetAmbientAudio } from './audio';
+import {
+  buildCafeInteriorScene,
+  CAFE_DEPTH,
+  CAFE_LENGTH,
+  CAFE_WORLD_ORIGIN,
+  CafeInteriorResult,
+} from './cafeInterior/CafeInteriorScene';
 import { createSceneMaterials, SceneMaterials } from './materials';
 import { buildMetropolitanBuildings, BuildingsResult } from './models/buildings';
 import {
@@ -131,6 +139,7 @@ export class MetropolitanScene {
   private materials: SceneMaterials;
   private skyWeather: SkyWeatherSystem;
   private buildings: BuildingsResult;
+  private cafeInterior: CafeInteriorResult;
   private street: StreetPropsResult;
   private heroCar: HeroCarResult;
   private heroChar: HeroCharacterController;
@@ -148,11 +157,15 @@ export class MetropolitanScene {
   private callbacks: EngineCallbacks;
 
   // Player & Vehicle State Machine
+  private sceneMode: SceneMode = 'outside';
   private playerMode: PlayerMode = 'walking';
   private activeDoorSide: 'left' | 'right' = 'right';
   private leftDoorAmount = 0;
   private rightDoorAmount = 0;
   private doorPinnedOpen = false;
+  private cafeDoorTargetOpen = false;
+  private cafeDoorAmount = 0;
+  private nearCafeDoor = false;
   private transitionTimer = 0;
   private charWalkSpeed = 0;
   private carSpeed = 0; // signed m/s (+forward, -reverse)
@@ -290,6 +303,10 @@ export class MetropolitanScene {
     this.buildings = buildMetropolitanBuildings(this.textures, this.materials);
     this.scene.add(this.buildings.group);
 
+    // Modular Café Lumière Interior Scene (order counter, barista, furniture, hinged door)
+    this.cafeInterior = buildCafeInteriorScene(this.renderer, this.materials);
+    this.scene.add(this.cafeInterior.group);
+
     // Hero Car parked cleanly beside West curb outside Café Lumière
     this.heroCar = buildHeroCar(this.textures, this.materials, initialConfig.character.carColor);
     this.heroCar.group.position.set(-5.85, 0, 1.2);
@@ -392,13 +409,72 @@ export class MetropolitanScene {
 
   public triggerInteract() {
     if (this.playerMode === 'walking') {
-      const dist = this.heroChar.group.position.distanceTo(this.heroCar.group.position);
-      if (dist <= 3.95) {
+      // Check Café Lumière entrance door first if character is close to it
+      const doorDist = this.heroChar.group.position.distanceTo(this.cafeInterior.doorWorldPos);
+      if (doorDist <= 3.1) {
+        this.toggleCafeDoor();
+        return;
+      }
+      const carDist = this.heroChar.group.position.distanceTo(this.heroCar.group.position);
+      if (carDist <= 3.95) {
         this.startEnteringCar();
       }
     } else if (this.playerMode === 'driving') {
       this.startExitingCar();
     }
+  }
+
+  public toggleCafeDoor() {
+    this.cafeDoorTargetOpen = !this.cafeDoorTargetOpen;
+    this.emitHud(true);
+  }
+
+  public setSceneMode(mode: SceneMode) {
+    if (this.sceneMode === mode) return;
+    this.sceneMode = mode;
+    this.userOrbitedSincePreset = false;
+    this.presetTransitionAlpha = 1.0;
+    this.activePreset = 'hero';
+
+    if (mode === 'cafe') {
+      // Exit car cleanly if currently driving
+      if (this.playerMode !== 'walking') {
+        this.playerMode = 'walking';
+        this.carSpeed = 0;
+        this.carSteerAngle = 0;
+        this.heroCar.setBraking(false);
+      }
+      // Position hero character inside Café Lumière facing the barista at the order counter
+      this.heroChar.group.position.set(CAFE_WORLD_ORIGIN.x - 2.6, CAFE_WORLD_ORIGIN.y, CAFE_WORLD_ORIGIN.z);
+      this.heroChar.group.rotation.y = -Math.PI / 2;
+      this.charWalkSpeed = 0;
+      this.lastFollowPos.copy(this.heroChar.group.position);
+
+      // Tighten OrbitControls comfortably inside Café Lumière walls & ceiling
+      this.controls.minDistance = 1.4;
+      this.controls.maxDistance = 8.2;
+
+      // Immediately place camera near doorway looking past character toward barista & order counter
+      this.camera.position.set(CAFE_WORLD_ORIGIN.x - 0.85, 2.25, CAFE_WORLD_ORIGIN.z + 2.85);
+      this.controls.target.set(CAFE_WORLD_ORIGIN.x - 6.8, 1.45, CAFE_WORLD_ORIGIN.z - 0.2);
+      this.controls.update();
+    } else {
+      // Restore full outdoor street camera range
+      this.controls.minDistance = 2.0;
+      this.controls.maxDistance = 68;
+
+      // If character was inside Café Lumière, place them right on the sidewalk outside the door
+      if (this.heroChar.group.position.x < CAFE_WORLD_ORIGIN.x + 0.4) {
+        this.heroChar.group.position.set(-12.6, 0.16, CAFE_WORLD_ORIGIN.z);
+        this.heroChar.group.rotation.y = Math.PI / 2;
+        this.charWalkSpeed = 0;
+        this.lastFollowPos.copy(this.heroChar.group.position);
+      }
+      this.camera.position.copy(this.heroChar.group.position).add(RELATIVE_PRESETS.hero.posOffset);
+      this.controls.target.copy(this.heroChar.group.position).add(RELATIVE_PRESETS.hero.targetOffset);
+      this.controls.update();
+    }
+    this.emitHud(true);
   }
 
   public toggleDoor() {
@@ -665,13 +741,31 @@ export class MetropolitanScene {
       this.charWalkSpeed = THREE.MathUtils.damp(this.charWalkSpeed, desiredSpeed, 10, dt);
 
       if (Math.abs(this.charWalkSpeed) > 0.02) {
+        const prevX = this.heroChar.group.position.x;
         const yaw = this.heroChar.group.rotation.y;
-        let nx = this.heroChar.group.position.x + Math.sin(yaw) * this.charWalkSpeed * dt;
+        let nx = prevX + Math.sin(yaw) * this.charWalkSpeed * dt;
         let nz = this.heroChar.group.position.z + Math.cos(yaw) * this.charWalkSpeed * dt;
 
-        // Keep character safely on the avenue (avoid building walls & end fog)
-        nx = THREE.MathUtils.clamp(nx, -13.2, 13.2);
+        // Keep character within avenue bounds (east buildings to back of Café Lumière)
+        nx = THREE.MathUtils.clamp(nx, CAFE_WORLD_ORIGIN.x - 6.0, 13.2);
         nz = THREE.MathUtils.clamp(nz, -70, 70);
+
+        // Enforce storefront wall outside Café Lumière footprint & interactive Café Lumière door
+        const clampedCafe = this.cafeInterior.clampPlayerPosition(
+          nx,
+          nz,
+          prevX,
+          this.cafeDoorAmount
+        );
+        nx = clampedCafe.x;
+        nz = clampedCafe.z;
+
+        // Soft wall along other west storefronts outside Café Lumière Z span
+        const cafeZMin = CAFE_WORLD_ORIGIN.z - CAFE_LENGTH / 2;
+        const cafeZMax = CAFE_WORLD_ORIGIN.z + CAFE_LENGTH / 2;
+        if (nz < cafeZMin || nz > cafeZMax) {
+          nx = Math.max(-13.2, nx);
+        }
 
         // Soft collision envelope around parked hero car so character doesn't walk inside hood/trunk
         const carPos = this.heroCar.group.position;
@@ -693,11 +787,15 @@ export class MetropolitanScene {
         this.heroChar.group.position.z = nz;
       }
 
-      // Match exact ground height (sidewalk y=0.16 vs asphalt y=0)
-      const targetY = groundHeightAt(this.heroChar.group.position.x);
+      // Match exact ground height (sidewalk y=0.16, cafe floor y=0.165, asphalt y=0)
+      const targetY =
+        this.heroChar.group.position.x < CAFE_WORLD_ORIGIN.x
+          ? CAFE_WORLD_ORIGIN.y
+          : groundHeightAt(this.heroChar.group.position.x);
       this.heroChar.group.position.y = THREE.MathUtils.damp(this.heroChar.group.position.y, targetY, 16, dt);
 
       this.nearCar = this.heroChar.group.position.distanceTo(this.heroCar.group.position) <= 3.95;
+      this.nearCafeDoor = this.heroChar.group.position.distanceTo(this.cafeInterior.doorWorldPos) <= 3.1;
 
       // Also gently decay car speed to 0 when unoccupied
       this.carSpeed = THREE.MathUtils.damp(this.carSpeed, 0, 6, dt);
@@ -823,11 +921,19 @@ export class MetropolitanScene {
       }
     }
 
-    // Smoothly animate hinged doors
+    // Smoothly animate hinged car doors and Café Lumière entrance door
     this.leftDoorAmount = THREE.MathUtils.damp(this.leftDoorAmount, targetLeftDoor, 7.5, dt);
     this.rightDoorAmount = THREE.MathUtils.damp(this.rightDoorAmount, targetRightDoor, 7.5, dt);
     this.heroCar.setDoorOpen('left', this.leftDoorAmount);
     this.heroCar.setDoorOpen('right', this.rightDoorAmount);
+
+    this.cafeDoorAmount = THREE.MathUtils.damp(
+      this.cafeDoorAmount,
+      this.cafeDoorTargetOpen ? 1 : 0,
+      7.0,
+      dt
+    );
+    this.cafeInterior.door.setOpen(this.cafeDoorAmount);
 
     // Animate character rig with exact walk/seat/steer state
     const isSeated =
@@ -835,7 +941,13 @@ export class MetropolitanScene {
       (this.playerMode === 'entering' && this.transitionTimer > 0.6) ||
       (this.playerMode === 'exiting' && this.transitionTimer < 0.6);
 
-    this.heroChar.update(dt, this.elapsed, this.config.weather, {
+    // Lower umbrella automatically when stepping inside Café Lumière
+    const effectiveWeather =
+      this.heroChar.group.position.x < CAFE_WORLD_ORIGIN.x - 0.1
+        ? 'clear'
+        : this.config.weather;
+
+    this.heroChar.update(dt, this.elapsed, effectiveWeather, {
       walkSpeed: this.charWalkSpeed,
       seated: isSeated,
       steerInput: this.carSteerAngle / 0.42,
@@ -850,8 +962,11 @@ export class MetropolitanScene {
     this.lastHudReportTime = now;
     this.callbacks.onPlayerHud?.({
       mode: this.playerMode,
+      sceneMode: this.sceneMode,
       nearCar: this.nearCar,
       doorOpen: this.leftDoorAmount > 0.25 || this.rightDoorAmount > 0.25,
+      nearCafeDoor: this.nearCafeDoor,
+      cafeDoorOpen: this.cafeDoorAmount > 0.25,
       speedKmh: Math.round(Math.abs(this.carSpeed) * 3.6),
     });
   }
@@ -866,7 +981,79 @@ export class MetropolitanScene {
 
     // Keep camera tracking the moving character/car regardless of selected viewing angle!
     if (this.config.camera.followTarget) {
-      if (this.activePreset === 'orbit') {
+      if (this.sceneMode === 'cafe') {
+        // Dedicated interior camera framing inside Café Lumière (keeps clear of walls & ceiling)
+        if (this.activePreset === 'orbit') {
+          this.orbitAngle += dt * this.config.camera.orbitSpeed * 0.5;
+          const radius = 3.2;
+          this._goalCamPos.set(
+            this._subjectPos.x + Math.sin(this.orbitAngle) * radius,
+            2.15,
+            this._subjectPos.z + Math.cos(this.orbitAngle) * radius
+          );
+          this._goalTarget.set(this._subjectPos.x - 1.4, 1.35, this._subjectPos.z);
+          this._goalCamPos.x = THREE.MathUtils.clamp(
+            this._goalCamPos.x,
+            CAFE_WORLD_ORIGIN.x - CAFE_DEPTH + 0.9,
+            CAFE_WORLD_ORIGIN.x - 0.55
+          );
+          this._goalCamPos.z = THREE.MathUtils.clamp(
+            this._goalCamPos.z,
+            CAFE_WORLD_ORIGIN.z - CAFE_LENGTH / 2 + 0.9,
+            CAFE_WORLD_ORIGIN.z + CAFE_LENGTH / 2 - 0.9
+          );
+          const k = 1 - Math.exp(-3.4 * dt);
+          this.camera.position.lerp(this._goalCamPos, k);
+          this.controls.target.lerp(this._goalTarget, k);
+        } else if (!this.userOrbitedSincePreset) {
+          // Angle shifts smoothly inside Café depending on preset key (1-6)
+          if (this.activePreset === 'portrait') {
+            this._goalCamPos.set(this._subjectPos.x + 1.5, 1.72, this._subjectPos.z + 1.6);
+            this._goalTarget.set(this._subjectPos.x, 1.25, this._subjectPos.z);
+          } else if (this.activePreset === 'cafe') {
+            // View from behind counter looking out through transparent glass windows to street
+            this._goalCamPos.set(CAFE_WORLD_ORIGIN.x - 7.1, 2.0, CAFE_WORLD_ORIGIN.z - 2.6);
+            this._goalTarget.set(CAFE_WORLD_ORIGIN.x + 2.2, 1.35, CAFE_WORLD_ORIGIN.z + 0.4);
+          } else if (this.activePreset === 'aerial') {
+            this._goalCamPos.set(CAFE_WORLD_ORIGIN.x - 1.2, 3.6, CAFE_WORLD_ORIGIN.z + 4.8);
+            this._goalTarget.set(CAFE_WORLD_ORIGIN.x - 6.2, 1.15, CAFE_WORLD_ORIGIN.z - 0.2);
+          } else if (this.activePreset === 'street') {
+            this._rotOffset.set(0.25, 1.85, -2.5).applyAxisAngle(this._upAxis, subjectHeading);
+            this._rotTarget.set(0, 1.25, 3.2).applyAxisAngle(this._upAxis, subjectHeading);
+            this._goalCamPos.copy(this._subjectPos).add(this._rotOffset);
+            this._goalTarget.copy(this._subjectPos).add(this._rotTarget);
+          } else {
+            // Hero / Car interior establishing angle: frames hero, barista, counter, pastries & glass windows
+            this._goalCamPos.set(
+              THREE.MathUtils.clamp(this._subjectPos.x + 1.75, CAFE_WORLD_ORIGIN.x - 6.0, CAFE_WORLD_ORIGIN.x - 0.65),
+              2.15,
+              THREE.MathUtils.clamp(this._subjectPos.z + 2.7, CAFE_WORLD_ORIGIN.z - 5.8, CAFE_WORLD_ORIGIN.z + 5.8)
+            );
+            this._goalTarget.set(CAFE_WORLD_ORIGIN.x - 6.8, 1.38, CAFE_WORLD_ORIGIN.z - 0.2);
+          }
+          this._goalCamPos.x = THREE.MathUtils.clamp(
+            this._goalCamPos.x,
+            CAFE_WORLD_ORIGIN.x - CAFE_DEPTH + 0.9,
+            CAFE_WORLD_ORIGIN.x - 0.5
+          );
+          this._goalCamPos.z = THREE.MathUtils.clamp(
+            this._goalCamPos.z,
+            CAFE_WORLD_ORIGIN.z - CAFE_LENGTH / 2 + 0.85,
+            CAFE_WORLD_ORIGIN.z + CAFE_LENGTH / 2 - 0.85
+          );
+          this._goalCamPos.y = THREE.MathUtils.clamp(this._goalCamPos.y, 0.9, 3.75);
+
+          const k = 1 - Math.exp(-4.6 * dt);
+          this.camera.position.lerp(this._goalCamPos, k);
+          this.controls.target.lerp(this._goalTarget, k);
+          if (this.presetTransitionAlpha > 0 && this.camera.position.distanceTo(this._goalCamPos) < 0.08) {
+            this.presetTransitionAlpha = 0;
+          }
+        } else {
+          this.camera.position.add(this._subjectDelta);
+          this.controls.target.add(this._subjectDelta);
+        }
+      } else if (this.activePreset === 'orbit') {
         this.orbitAngle += dt * this.config.camera.orbitSpeed * 0.65;
         const radius = this.playerMode === 'driving' ? 10.5 : 8.5;
         this._goalCamPos.set(
@@ -890,9 +1077,11 @@ export class MetropolitanScene {
           }
           this._goalCamPos.copy(this._subjectPos).add(this._rotOffset);
           this._goalTarget.copy(this._subjectPos).add(this._rotTarget);
-          // Clamp slightly above ground & keep clear of west/east walls
+          // Clamp slightly above ground & keep clear of west/east walls when hero is outdoors
           this._goalCamPos.y = Math.max(0.85, this._goalCamPos.y);
-          this._goalCamPos.x = THREE.MathUtils.clamp(this._goalCamPos.x, -13.6, 13.6);
+          if (this._subjectPos.x >= CAFE_WORLD_ORIGIN.x) {
+            this._goalCamPos.x = THREE.MathUtils.clamp(this._goalCamPos.x, -13.6, 13.6);
+          }
 
           const smoothK = this.presetTransitionAlpha > 0 ? 4.8 : 5.6;
           const k = 1 - Math.exp(-smoothK * dt);
@@ -912,8 +1101,20 @@ export class MetropolitanScene {
 
     this.controls.update();
 
-    // Keep camera above sidewalk level
-    if (this.camera.position.y < 0.75) {
+    // Keep camera inside Café Lumière bounds when in café scene mode
+    if (this.sceneMode === 'cafe') {
+      this.camera.position.x = THREE.MathUtils.clamp(
+        this.camera.position.x,
+        CAFE_WORLD_ORIGIN.x - CAFE_DEPTH + 0.65,
+        CAFE_WORLD_ORIGIN.x - 0.45
+      );
+      this.camera.position.z = THREE.MathUtils.clamp(
+        this.camera.position.z,
+        CAFE_WORLD_ORIGIN.z - CAFE_LENGTH / 2 + 0.65,
+        CAFE_WORLD_ORIGIN.z + CAFE_LENGTH / 2 - 0.65
+      );
+      this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 0.78, 3.85);
+    } else if (this.camera.position.y < 0.75) {
       this.camera.position.y = 0.75;
     }
 
@@ -980,6 +1181,8 @@ export class MetropolitanScene {
 
     this.cafeWarmLight.intensity = 1.2 + night * 9.5;
     this.streetWarmLight.intensity = 0.6 + night * 6.5;
+    this.cafeInterior.setNightFactor(night);
+    this.cafeInterior.update(dt, this.elapsed, this.heroChar.group.position);
 
     for (const bm of this.materials.buildingWindowMats) {
       bm.emissiveIntensity = 0.08 + night * 1.15;
@@ -1083,6 +1286,7 @@ export class MetropolitanScene {
 
     this.skyWeather.dispose();
     this.buildings.dispose();
+    this.cafeInterior.dispose();
     this.street.dispose();
     this.heroCar.dispose();
     this.heroChar.dispose();

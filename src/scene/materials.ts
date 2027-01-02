@@ -24,6 +24,7 @@ export interface SceneMaterials {
   buildingWindowMats: THREE.MeshStandardMaterial[];
   signEmissiveMats: THREE.MeshStandardMaterial[];
   windowGlass: THREE.MeshPhysicalMaterial;
+  cafeClearGlass: THREE.MeshPhysicalMaterial;
   carGlass: THREE.MeshPhysicalMaterial;
   snowCapMats: THREE.MeshStandardMaterial[];
   contactShadowMat: THREE.MeshBasicMaterial;
@@ -224,6 +225,21 @@ export function createSceneMaterials(
     })
   );
 
+  const cafeClearGlass = reg(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xdff1ff,
+      roughness: 0.05,
+      metalness: 0.06,
+      transparent: true,
+      opacity: isSoftwareGl ? 0.16 : 0.13,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.15,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+
   const carGlass = reg(
     new THREE.MeshPhysicalMaterial({
       color: 0x162230,
@@ -285,6 +301,7 @@ export function createSceneMaterials(
     buildingWindowMats,
     signEmissiveMats,
     windowGlass,
+    cafeClearGlass,
     carGlass,
     snowCapMats,
     contactShadowMat,

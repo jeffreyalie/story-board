@@ -202,7 +202,7 @@ export function buildMetropolitanBuildings(
     const depthSign = -spec.facing; // pushes mass back away from street
     const centerX = depthSign * (spec.width / 2);
 
-    // 1. Ground-floor storefront base block
+    // 1. Ground-floor storefront base block (solid for background shops, hollow open room for hero Café Lumière)
     const baseColor = spec.baseColor ?? 0x26292e;
     const baseMat = trackMat(
       new THREE.MeshStandardMaterial({
@@ -211,14 +211,49 @@ export function buildMetropolitanBuildings(
         metalness: 0.14,
       })
     );
-    const groundBody = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(spec.width, groundH, spec.length)),
-      baseMat
-    );
-    groundBody.position.set(centerX, groundH / 2, 0);
-    groundBody.castShadow = true;
-    groundBody.receiveShadow = true;
-    b.add(groundBody);
+    if (spec.isCafeHero) {
+      // Hollow exterior shell wraps behind/around the Café Lumière interior room
+      const shellThick = 0.55;
+      const backShell = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(shellThick, groundH, spec.length)),
+        baseMat
+      );
+      backShell.position.set(depthSign * (spec.width - shellThick / 2), groundH / 2, 0);
+      backShell.castShadow = true;
+      backShell.receiveShadow = true;
+      b.add(backShell);
+
+      for (const side of [-1, 1]) {
+        const sideShell = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(spec.width, groundH, 0.12)),
+          baseMat
+        );
+        sideShell.position.set(centerX, groundH / 2, side * (spec.length / 2 - 0.06));
+        sideShell.castShadow = true;
+        sideShell.receiveShadow = true;
+        b.add(sideShell);
+      }
+
+      // Upper header spandrel above storefront windows & doorway transom
+      const headerH = groundH - 3.35;
+      const headerBeam = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.45, headerH, spec.length)),
+        baseMat
+      );
+      headerBeam.position.set(-0.18, 3.35 + headerH / 2, 0);
+      headerBeam.castShadow = true;
+      headerBeam.receiveShadow = true;
+      b.add(headerBeam);
+    } else {
+      const groundBody = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(spec.width, groundH, spec.length)),
+        baseMat
+      );
+      groundBody.position.set(centerX, groundH / 2, 0);
+      groundBody.castShadow = true;
+      groundBody.receiveShadow = true;
+      b.add(groundBody);
+    }
 
     // 2. Upper facade volume with procedural emissive windows
     const upperMat = makeFacadeMaterial(spec.facadeKey, repeatZ, repeatY);
@@ -296,49 +331,111 @@ export function buildMetropolitanBuildings(
         ? mats.shopInteriorCool
         : mats.shopInteriorWarm;
 
-    const bayCount = Math.max(2, Math.round(spec.length / 4.2));
-    const baySpan = (spec.length - 1.4) / bayCount;
-    for (let i = 0; i < bayCount; i++) {
-      const bz = -spec.length / 2 + 0.7 + (i + 0.5) * baySpan;
-      const bw = baySpan - 0.55;
-      const bh = groundH - 1.55;
+    if (spec.isCafeHero) {
+      // Crystal-clear transparent front display windows flanking the central doorway opening (z in [-0.72, +0.72])
+      const winConfigs = [
+        { z: -5.68, w: 3.1 },
+        { z: -2.42, w: 3.05 },
+        { z: 2.42, w: 3.05 },
+        { z: 5.68, w: 3.1 },
+      ];
+      const glassBottom = 0.72;
+      const glassTop = 3.36;
+      const glassH = glassTop - glassBottom;
 
-      // Glowing interior backdrop plane
-      const backGlow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, bh, bw)), interiorMat);
-      backGlow.position.set(faceX - spec.facing * 0.05, 0.72 + bh / 2, bz);
-      b.add(backGlow);
+      for (const wc of winConfigs) {
+        // Transparent see-through glass pane
+        const glassPane = new THREE.Mesh(
+          trackGeo(new THREE.PlaneGeometry(wc.w, glassH)),
+          mats.cafeClearGlass
+        );
+        glassPane.position.set(0.02, glassBottom + glassH / 2, wc.z);
+        glassPane.rotation.y = Math.PI / 2;
+        glassPane.renderOrder = 3;
+        b.add(glassPane);
 
-      // Glass window pane in front
-      const glassPane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(bw, bh)), mats.windowGlass);
-      glassPane.position.set(faceX + spec.facing * 0.12, 0.72 + bh / 2, bz);
-      glassPane.rotation.y = spec.facing === 1 ? Math.PI / 2 : -Math.PI / 2;
-      b.add(glassPane);
+        // Low solid knee-wall / sill kickplate
+        const sill = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.32, glassBottom, wc.w + 0.14)),
+          baseMat
+        );
+        sill.position.set(0, glassBottom / 2, wc.z);
+        sill.castShadow = true;
+        sill.receiveShadow = true;
+        b.add(sill);
 
-      // Vertical bronze/iron mullions
-      const pilaster = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.32, groundH - 0.1, 0.28)),
+        const sillCap = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.38, 0.06, wc.w + 0.18)),
+          mats.darkBronze
+        );
+        sillCap.position.set(0.02, glassBottom, wc.z);
+        b.add(sillCap);
+
+        // Subtle horizontal mid-window brass divider rail for authentic Parisian framing
+        const thinBar = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.05, 0.04, wc.w)),
+          mats.brushedBrass
+        );
+        thinBar.position.set(0.04, 2.66, wc.z);
+        b.add(thinBar);
+      }
+
+      // Vertical dark bronze pilasters framing corners, window bays, and doorway opening
+      const pilasterZs = [-7.42, -4.04, -0.82, 0.82, 4.04, 7.42];
+      for (const pz of pilasterZs) {
+        const pilaster = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.34, groundH - 0.1, 0.24)),
+          mats.darkBronze
+        );
+        pilaster.position.set(0.04, groundH / 2, pz);
+        pilaster.castShadow = true;
+        b.add(pilaster);
+      }
+    } else {
+      const bayCount = Math.max(2, Math.round(spec.length / 4.2));
+      const baySpan = (spec.length - 1.4) / bayCount;
+      for (let i = 0; i < bayCount; i++) {
+        const bz = -spec.length / 2 + 0.7 + (i + 0.5) * baySpan;
+        const bw = baySpan - 0.55;
+        const bh = groundH - 1.55;
+
+        // Glowing interior backdrop plane
+        const backGlow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, bh, bw)), interiorMat);
+        backGlow.position.set(faceX - spec.facing * 0.05, 0.72 + bh / 2, bz);
+        b.add(backGlow);
+
+        // Glass window pane in front
+        const glassPane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(bw, bh)), mats.windowGlass);
+        glassPane.position.set(faceX + spec.facing * 0.12, 0.72 + bh / 2, bz);
+        glassPane.rotation.y = spec.facing === 1 ? Math.PI / 2 : -Math.PI / 2;
+        b.add(glassPane);
+
+        // Vertical bronze/iron mullions
+        const pilaster = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.32, groundH - 0.1, 0.28)),
+          mats.darkBronze
+        );
+        pilaster.position.set(faceX + spec.facing * 0.06, groundH / 2, bz - baySpan / 2);
+        pilaster.castShadow = true;
+        b.add(pilaster);
+
+        // Lower sill kickplate
+        const sill = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.3, 0.62, bw + 0.1)),
+          mats.darkBronze
+        );
+        sill.position.set(faceX + spec.facing * 0.08, 0.42, bz);
+        b.add(sill);
+      }
+
+      // End pilaster
+      const endPilaster = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.32, groundH - 0.1, 0.3)),
         mats.darkBronze
       );
-      pilaster.position.set(faceX + spec.facing * 0.06, groundH / 2, bz - baySpan / 2);
-      pilaster.castShadow = true;
-      b.add(pilaster);
-
-      // Lower sill kickplate
-      const sill = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.3, 0.62, bw + 0.1)),
-        mats.darkBronze
-      );
-      sill.position.set(faceX + spec.facing * 0.08, 0.42, bz);
-      b.add(sill);
+      endPilaster.position.set(faceX + spec.facing * 0.06, groundH / 2, spec.length / 2 - 0.7);
+      b.add(endPilaster);
     }
-
-    // End pilaster
-    const endPilaster = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.32, groundH - 0.1, 0.3)),
-      mats.darkBronze
-    );
-    endPilaster.position.set(faceX + spec.facing * 0.06, groundH / 2, spec.length / 2 - 0.7);
-    b.add(endPilaster);
 
     // 6. Storefront signboard with crisp procedural typography
     if (spec.signKey && tex.signs[spec.signKey]) {
@@ -383,18 +480,19 @@ export function buildMetropolitanBuildings(
 
       const slopeGeo = trackGeo(new THREE.BoxGeometry(awningDepth, 0.07, awningLen));
       const slope = new THREE.Mesh(slopeGeo, awningMat);
-      slope.position.set(faceX + spec.facing * (awningDepth * 0.46), groundH - 1.48, 0);
-      slope.rotation.z = spec.facing * -0.34;
+      const slopeY = spec.isCafeHero ? groundH - 1.16 : groundH - 1.48;
+      slope.position.set(faceX + spec.facing * (awningDepth * 0.46), slopeY, 0);
+      slope.rotation.z = spec.facing * -0.28;
       slope.castShadow = true;
       slope.receiveShadow = true;
       b.add(slope);
 
       // Front valance flap
       const valance = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.05, 0.28, awningLen)),
+        trackGeo(new THREE.BoxGeometry(0.05, 0.26, awningLen)),
         awningMat
       );
-      valance.position.set(faceX + spec.facing * (awningDepth * 0.9), groundH - 2.02, 0);
+      valance.position.set(faceX + spec.facing * (awningDepth * 0.9), spec.isCafeHero ? groundH - 1.62 : groundH - 2.02, 0);
       b.add(valance);
 
       // Brass support arms
@@ -404,7 +502,7 @@ export function buildMetropolitanBuildings(
           mats.brushedBrass
         );
         arm.rotation.z = Math.PI / 2;
-        arm.position.set(faceX + spec.facing * (awningDepth * 0.45), groundH - 1.74, side * (awningLen * 0.44));
+        arm.position.set(faceX + spec.facing * (awningDepth * 0.45), spec.isCafeHero ? groundH - 1.42 : groundH - 1.74, side * (awningLen * 0.44));
         b.add(arm);
       }
 
@@ -417,7 +515,7 @@ export function buildMetropolitanBuildings(
           const lz = -awningLen / 2 + 0.5 + t * (awningLen - 1);
           const sag = Math.sin(t * Math.PI * 3) * 0.08;
           const bulb = new THREE.Mesh(bulbGeo, stringLights);
-          bulb.position.set(faceX + spec.facing * (awningDepth * 0.85), groundH - 2.18 - Math.abs(sag), lz);
+          bulb.position.set(faceX + spec.facing * (awningDepth * 0.85), groundH - 1.78 - Math.abs(sag), lz);
           b.add(bulb);
         }
 
@@ -719,12 +817,12 @@ export function buildMetropolitanBuildings(
     group.add(buildBuilding(s));
   }
 
-  // --- Café Lumière Outdoor Sidewalk Terrace ---
+  // --- Café Lumière Outdoor Sidewalk Terrace (leaves wide open walkway at z = 1.0 to café door) ---
   const bistroCoords = [
-    [-12.2, -3.5],
-    [-12.2, 0.2],
-    [-12.2, 3.9],
-    [-12.2, 7.0],
+    [-12.2, -4.4],
+    [-12.2, -1.7],
+    [-12.2, 3.8],
+    [-12.2, 6.6],
   ];
   for (const [bx, bz] of bistroCoords) {
     group.add(buildBistroSet(bx, bz, 1));

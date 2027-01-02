@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Circle, Download, Pause, Play, Square, X } from 'lucide-react';
+import { Building2, Camera, Circle, Coffee, Download, Pause, Play, Square, X } from 'lucide-react';
 import { ControlDock } from './components/ControlDock';
 import { MetropolitanScene } from './scene/MetropolitanScene';
 import {
@@ -10,6 +10,7 @@ import {
   RecordedClipInfo,
   RecordingStatus,
   SceneConfig,
+  SceneMode,
   formatClock,
   formatDuration,
 } from './types/scene';
@@ -25,8 +26,11 @@ export default function App() {
 
   const [playerHud, setPlayerHud] = useState<PlayerHudState>({
     mode: 'walking',
+    sceneMode: 'outside',
     nearCar: true,
     doorOpen: false,
+    nearCafeDoor: false,
+    cafeDoorOpen: false,
     speedKmh: 0,
   });
 
@@ -89,6 +93,15 @@ export default function App() {
 
   const handleToggleDoor = useCallback(() => {
     engineRef.current?.toggleDoor();
+  }, []);
+
+  const handleToggleCafeDoor = useCallback(() => {
+    engineRef.current?.toggleCafeDoor();
+  }, []);
+
+  const handleSelectSceneMode = useCallback((mode: SceneMode) => {
+    setActivePreset('hero');
+    engineRef.current?.setSceneMode(mode);
   }, []);
 
   const handleVirtualInput = useCallback((input: { forward: number; turn: number }) => {
@@ -181,40 +194,83 @@ export default function App() {
       {/* Isolated WebGL Canvas Container */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
 
-      {/* Minimal Top-Left Brand Title & Quiet Metadata */}
-      <header className="fixed top-4 left-5 z-10 pointer-events-none select-none">
-        <h1 className="text-[17px] font-semibold tracking-tight text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]">
-          Meridian Street
-        </h1>
-        <div className="flex items-center gap-1.5 text-[11px] text-slate-200/85 drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)] mt-0.5">
-          <span className="font-mono-nums">{formatClock(config.timeOfDay)}</span>
-          <span aria-hidden="true">·</span>
-          <span className="capitalize">{config.weather}</span>
-          <span aria-hidden="true">·</span>
-          <span>
-            {CAMERA_PRESETS.find((p) => p.id === activePreset)?.label ?? 'Free Cam'}
-          </span>
-          {playerHud.mode === 'driving' && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-nums text-amber-300 font-medium">
-                {playerHud.speedKmh} km/h
-              </span>
-            </>
-          )}
-        </div>
-      </header>
+      {/* Top-Left Vertical Scene Switcher Icon Menu + Minimal Brand Title */}
+      <div className="fixed top-4 left-4 z-20 flex items-start gap-3">
+        <nav
+          aria-label="Scene switcher"
+          className="flex flex-col items-center gap-1 p-1 rounded-lg border border-white/15 shadow-lg"
+          style={{ backgroundColor: 'rgba(14, 17, 23, 0.88)' }}
+        >
+          <button
+            type="button"
+            onClick={() => handleSelectSceneMode('outside')}
+            title="Outside Street Scene"
+            aria-label="Outside Street Scene"
+            aria-pressed={playerHud.sceneMode === 'outside'}
+            className={`w-9 h-9 flex items-center justify-center rounded-md cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+              playerHud.sceneMode === 'outside'
+                ? 'bg-amber-500 text-slate-950'
+                : 'text-slate-300 hover:text-white hover:bg-white/12'
+            }`}
+          >
+            <Building2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSelectSceneMode('cafe')}
+            title="Inside Café Lumière"
+            aria-label="Inside Café Lumière"
+            aria-pressed={playerHud.sceneMode === 'cafe'}
+            className={`w-9 h-9 flex items-center justify-center rounded-md cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+              playerHud.sceneMode === 'cafe'
+                ? 'bg-amber-500 text-slate-950'
+                : 'text-slate-300 hover:text-white hover:bg-white/12'
+            }`}
+          >
+            <Coffee className="w-4 h-4" />
+          </button>
+        </nav>
+
+        <header className="pointer-events-none select-none pt-0.5">
+          <h1 className="text-[17px] font-semibold tracking-tight text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]">
+            {playerHud.sceneMode === 'cafe' ? 'Café Lumière' : 'Meridian Street'}
+          </h1>
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-200/85 drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)] mt-0.5">
+            <span className="font-mono-nums">{formatClock(config.timeOfDay)}</span>
+            <span aria-hidden="true">·</span>
+            <span className="capitalize">{config.weather}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {playerHud.sceneMode === 'cafe'
+                ? 'Interior'
+                : CAMERA_PRESETS.find((p) => p.id === activePreset)?.label ?? 'Free Cam'}
+            </span>
+            {playerHud.mode === 'driving' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-nums text-amber-300 font-medium">
+                  {playerHud.speedKmh} km/h
+                </span>
+              </>
+            )}
+          </div>
+        </header>
+      </div>
 
       {/* Compact Contextual Interaction Prompt when Dock is Collapsed */}
-      {dockCollapsed && (playerHud.nearCar || playerHud.mode === 'driving') && (
+      {dockCollapsed && (playerHud.nearCafeDoor || playerHud.nearCar || playerHud.mode === 'driving') && (
         <button
           type="button"
-          onClick={handleInteractCar}
+          onClick={playerHud.nearCafeDoor ? handleToggleCafeDoor : handleInteractCar}
           className="fixed bottom-14 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-md border border-white/15 text-xs font-medium text-white cursor-pointer whitespace-nowrap shadow-lg"
           style={{ backgroundColor: 'rgba(14, 17, 23, 0.88)' }}
         >
           {playerHud.mode === 'driving'
             ? `Driving · ${playerHud.speedKmh} km/h · Press Space to Exit`
+            : playerHud.nearCafeDoor
+            ? playerHud.cafeDoorOpen
+              ? 'Press Space to Close Café Door'
+              : 'Press Space to Open Café Door'
             : 'Press Space to Enter Car'}
         </button>
       )}
@@ -294,6 +350,7 @@ export default function App() {
         onResetCamera={handleResetCamera}
         onInteractCar={handleInteractCar}
         onToggleDoor={handleToggleDoor}
+        onToggleCafeDoor={handleToggleCafeDoor}
         onVirtualInput={handleVirtualInput}
         onStartRecording={handleStartRecording}
         onPauseRecording={handlePauseRecording}
